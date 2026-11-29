@@ -240,3 +240,15 @@ input:focus-visible {
     padding: 20px;
   }
 }
+.account {
+  margin-top: 32px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  color: var(--muted);
+}
+.account summary {
+  cursor: pointer;
+}
+.account form {
+  max-width: 28rem;
+}

@@ -132,6 +132,25 @@ export default function Studio({
       setBusy(false);
     }
   }
+  async function changePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!db || busy) return;
+    const form = event.currentTarget;
+    const password = String(new FormData(form).get("new-password"));
+    setBusy(true);
+    try {
+      const { error } = await db.auth.updateUser({ password });
+      if (error) throw error;
+      form.reset();
+      setNotice("Your studio password has been updated.");
+    } catch (error) {
+      setNotice(
+        error instanceof Error ? error.message : "Password change failed.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   async function open(job: Job, download = false) {
     if (!db || !job.export_key) return;
     const { data, error } = await db.storage
@@ -299,6 +318,22 @@ export default function Studio({
               </article>
             ))
           )}
+          <details className="account">
+            <summary>Account settings</summary>
+            <form onSubmit={changePassword}>
+              <label>
+                New password
+                <input
+                  name="new-password"
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={12}
+                  required
+                />
+              </label>
+              <button disabled={busy}>Change password</button>
+            </form>
+          </details>
         </section>
       )}
       {notice && (

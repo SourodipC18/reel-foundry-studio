@@ -1,0 +1,10 @@
+{
+  "name": "foundry-queue-checks",
+  "private": true,
+  "scripts": {
+    "test": "node queue.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.1"
+  }
+}
