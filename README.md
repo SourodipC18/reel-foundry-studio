@@ -1,8 +1,8 @@
 # Reel Foundry
 
-A private, multi-creator clipping studio. Phase 1 accepts a YouTube watch or shortened URL, queues a job, acquires a matching full source from a connected publisher, and renders a 15-second portrait excerpt. The authenticated workspace shows progress, playback, and MP4 downloads. Automatic highlight selection and captioned batches are later phases.
+Reel Foundry is an owner-only clipping studio for connected creator catalogs. Paste a YouTube watch or shortened URL to get a 15-second portrait excerpt, then scan the full source for ranked highlights. Each pick includes original timestamps, a transcript excerpt when speech is present, an editorial score, and a link to watch that moment. Phase 3 adds automatic captioned Reel exports.
 
-[Production studio](https://reel-foundry-studio.vercel.app) · [Phase 0 source experiment](phase0/README.md) · [Production acceptance record](evidence/phase1-production.json)
+[Production studio](https://reel-foundry-studio.vercel.app) · [Phase 0 source experiment](phase0/README.md) · [Excerpt verification](evidence/phase1-production.json) · [Highlight verification](evidence/phase2-production.json)
 
 ## Sign in and use the studio
 
@@ -10,11 +10,17 @@ The public homepage introduces the project. Open the owner workspace at `/owner`
 
 Paste a URL into **Source desk** and choose **Render excerpt**. You can close the browser and return to the same account to watch the completed export. Downloads are signed for five minutes. Press **Play excerpt** or **Download MP4** to get a fresh link. Repeating a successful submission reopens the existing result.
 
+After the excerpt is ready, choose **Find highlights**. The worker scans the full timeline in overlapping two-minute windows and checkpoints each window. You can close the browser while it runs. Return to review eight picks by default, choose any count from five to ten, or select **Review more candidates**. Switching between 15–60 seconds and 8–90 seconds reuses the saved analysis. Short or repetitive footage may yield fewer picks. Open **Analysis coverage** to inspect the scanned ranges.
+
 ## Production verification
 
 On November 29, 2026, a signed-in Chromium session submitted an unseen YouTube URL for Professor Gilbert Strang's *Elimination with Matrices*. The worker obtained the 108,128,339-byte source from the MIT OpenCourseWare catalog, measured 47 minutes 41 seconds of footage, and stored the source in seven private objects. The job completed in 74.3 seconds on its first attempt while the browser was closed.
 
 A new browser process restored the session, played the result at a phone viewport size, and downloaded the MP4. Independent FFprobe inspection and full decoding confirmed a 15-second, 1080 × 1920, 30 fps H.264/AAC file. A second signed-in account could neither list the first account's job nor sign its export. The isolated check account was removed afterward. The example excerpt is trimmed and vertically fitted, and retains the original noncommercial share-alike license. [Original lecture](https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/resources/lecture-2-elimination-with-matrices/) · [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+
+On November 30, the owner started **Find highlights** on the same lecture. The production worker scanned 47:41 in 3:30, covering 24 windows, 5,504 timed words, and 5,722 visual samples. It produced 20 candidates in each duration range on the first attempt. The complete check took 3:56, including reopening the workspace at a 390 × 844 viewport, reviewing 5, 8, and 10 picks, and switching duration ranges. Those changes reused the stored analysis. The estimated incremental cost of this run was $0 on the existing plans.
+
+Three timestamps were marked from MIT's captions before the scan. Of the default top ten, one pick kept the complete question and answer at 5:27. Another reached the worked example at 23:49 but cut off part of the answer. The transition to inverse matrices at 43:20 appeared in the wider-duration top ten and in the full default list. This check used lecture footage. Live ranking quality on a partner gaming source still needs verification.
 
 Additional local PostgreSQL tests exercised membership checks, duplicate submissions, the two-active-job limit, expired leases, stale worker writes, and storage access policies. The test suite also checks the catalog reader against multiple creators and videos.
 
@@ -23,6 +29,7 @@ Additional local PostgreSQL tests exercised membership checks, duplicate submiss
 - Next.js and TypeScript serve the workspace. Supabase Auth authenticates users. Access to queue work requires membership in `studio_members`.
 - PostgreSQL stores jobs and source manifests. The worker claims jobs atomically, renews its lease, and can reclaim an interrupted job. Ownership policies protect each workspace.
 - A Vercel daemon runs the Python worker with FFmpeg and FFprobe. The worker streams approved source bytes to its temporary filesystem, splits originals into 16 MiB private storage objects, and publishes the output only after verification. Each workspace can have two active jobs, and this worker processes one at a time.
+- The analysis worker runs a pinned Whisper tiny model locally on its CPU to obtain word timestamps. It uses transcript phrasing, pauses, audio and movement to rank passages, then samples the leading candidates at a higher frame rate. The editorial score estimates suitability for clipping. Full transcripts and resumable checkpoints are restricted to the backend.
 - The production source adapter is live for MIT's 18.06 publisher catalog. The generic reader accepts existing, publisher-generated indexes and can be scoped per workspace via `WORKSPACE_CATALOGS` on hosts with mounted archives. Production partner catalogs, including Vyro, still require a permitted full-source integration. An unconnected source receives an actionable status.
 - This deployment uses Vercel Hobby and Supabase Free. The live test's estimated incremental provider charge is $0. One 1 GiB renderer remains active in production so it can receive new jobs. Idle time consumes Vercel's team-wide 420 GB-hour monthly daemon allocation. Its time to exhaustion depends on other team usage. The separate Supabase Free project has 1 GB of file storage. [Daemon quotas](https://vercel.com/docs/daemons/limits) · [Supabase pricing](https://supabase.com/pricing)
 
@@ -38,4 +45,7 @@ npm run build --prefix web
 npm ci --prefix tests
 npm test --prefix tests
 python3 phase0/test_catalogs.py
+# In a Python 3.12 virtual environment
+python3 -m pip install -r worker/requirements.txt
+python3 -m unittest discover -s worker -v
 ```
