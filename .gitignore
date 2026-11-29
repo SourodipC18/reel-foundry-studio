@@ -1,0 +1,8 @@
+.env*
+!.env.example
+.vercel/
+node_modules/
+.next/
+__pycache__/
+*.tsbuildinfo
+.DS_Store

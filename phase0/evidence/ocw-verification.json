@@ -1,0 +1,83 @@
+{
+  "started_utc": "2026-11-29T14:00:15Z",
+  "video_id": "J7DzL2_Na80",
+  "watch_url": "https://www.youtube.com/watch?v=J7DzL2_Na80",
+  "title": "1. The Geometry of Linear Equations",
+  "creator": "MIT OpenCourseWare",
+  "channel": "https://www.youtube.com/@mitocw",
+  "catalog": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/video_galleries/video-lectures/",
+  "catalog_entries": 35,
+  "publisher_page": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/resources/lecture-1-the-geometry-of-linear-equations/",
+  "media_url": "https://archive.org/download/MIT18.06S05_MP4/01.mp4",
+  "method": "ID matched in course index and publisher player",
+  "license": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+  "status": "source_downloaded",
+  "bytes": 92409278,
+  "sha256": "a3fa5bb22fa65d96f95452ae8ef80cd0a743f24ff6d47b7a24332598fa316a31",
+  "elapsed_seconds": 160.88,
+  "source_probe": {
+    "programs": [],
+    "streams": [
+      {
+        "codec_name": "h264",
+        "codec_type": "video",
+        "width": 480,
+        "height": 360,
+        "avg_frame_rate": "30000/1001",
+        "duration": "2388.819767"
+      },
+      {
+        "codec_name": "aac",
+        "codec_type": "audio",
+        "avg_frame_rate": "0/0",
+        "duration": "2388.842000"
+      },
+      {
+        "codec_name": "mov_text",
+        "codec_type": "subtitle",
+        "avg_frame_rate": "0/0",
+        "duration": "2369.810000"
+      },
+      {
+        "codec_name": "png",
+        "codec_type": "video",
+        "width": 300,
+        "height": 300,
+        "avg_frame_rate": "0/0",
+        "duration": "2388.886000"
+      }
+    ],
+    "format": {
+      "duration": "2388.886000",
+      "size": "92409278"
+    }
+  },
+  "export_probe": {
+    "programs": [],
+    "streams": [
+      {
+        "codec_name": "h264",
+        "codec_type": "video",
+        "width": 1080,
+        "height": 1920,
+        "avg_frame_rate": "30/1",
+        "duration": "15.000000"
+      },
+      {
+        "codec_name": "aac",
+        "codec_type": "audio",
+        "avg_frame_rate": "0/0",
+        "duration": "15.000000"
+      }
+    ],
+    "format": {
+      "duration": "15.000000",
+      "size": "2303671"
+    }
+  },
+  "excerpt_start_seconds": 60,
+  "excerpt_seconds": 15,
+  "full_excerpt_decoded": true,
+  "attribution": "Excerpted and fitted vertically from 1. The Geometry of Linear Equations by MIT OpenCourseWare. https://www.youtube.com/watch?v=J7DzL2_Na80 | https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/resources/lecture-1-the-geometry-of-linear-equations/ | https://creativecommons.org/licenses/by-nc-sa/4.0/",
+  "render_and_verify_seconds": 4.28
+}

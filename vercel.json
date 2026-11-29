@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {"web": {"root": "web", "framework": "nextjs", "installCommand":"npm ci","buildCommand":"npm run build"}},
+  "rewrites": [{"source": "/(.*)", "destination": {"service": "web"}}],
+  "daemons": {"renderer": {"root": ".", "entrypoint": "Dockerfile","command":["python","-u","worker/run.py"],"instances": {"iad1": 0}, "resources": {"requests": {"memory": "1Gi"}}}}
+}

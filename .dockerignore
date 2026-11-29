@@ -1,0 +1,6 @@
+**
+!Dockerfile
+!phase0/
+!phase0/*.py
+!worker/
+!worker/*.py
