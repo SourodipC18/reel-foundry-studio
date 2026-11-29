@@ -29,6 +29,15 @@ await db.exec(
     "utf8",
   ),
 );
+await db.exec(
+  await readFile(
+    new URL(
+      "../supabase/migrations/20261129000300_source_analysis.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
 const alice = "00000000-0000-0000-0000-000000000001",
   bob = "00000000-0000-0000-0000-000000000002";
 const query = async (sql, args = []) => (await db.query(sql, args)).rows;
@@ -98,6 +107,47 @@ assert.deepEqual(
 );
 await login(bob);
 assert.equal((await query("select name from storage.objects")).length, 0);
+await db.exec("reset role");
+await query(
+  "update render_jobs set source=jsonb_build_object('sha256','reference') where id=$1",
+  [id],
+);
+await login(alice);
+await query("select queue_analysis($1)", [id]);
+await query("select queue_analysis($1)", [id]);
+assert.equal((await query("select job_id from source_analyses")).length, 1);
+await assert.rejects(
+  () => query("select transcript from source_analyses"),
+  /permission denied/,
+);
+await login(bob);
+assert.equal((await query("select job_id from source_analyses")).length, 0);
+await assert.rejects(
+  () => query("select queue_analysis($1)", [id]),
+  /invitation/,
+);
+await db.exec("reset role; set role service_role");
+const firstAnalysis = (await query("select * from claim_analysis()"))[0];
+assert.equal(firstAnalysis.job_id, id);
+assert.equal(firstAnalysis.source.sha256, "reference");
+assert.equal((await query("select * from claim_analysis()")).length, 0);
+await query(
+  "update source_analyses set lease_until=now()-interval '1 min',checkpoint=jsonb_build_object('version',1) where job_id=$1",
+  [id],
+);
+const resumedAnalysis = (await query("select * from claim_analysis()"))[0];
+assert.notEqual(resumedAnalysis.lease, firstAnalysis.lease);
+assert.equal(resumedAnalysis.checkpoint.version, 1);
+await query(
+  "update source_analyses set status='ready',checkpoint=null where job_id=$1",
+  [id],
+);
+await login(alice);
+await query("select queue_analysis($1)", [id]);
+assert.equal(
+  (await query("select status from source_analyses"))[0].status,
+  "ready",
+);
 await db.exec("reset role; delete from studio_members");
 await login(alice);
 assert.equal((await query("select id from render_jobs")).length, 0);

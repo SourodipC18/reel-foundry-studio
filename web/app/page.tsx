@@ -26,8 +26,8 @@ export default function Home() {
           <h2>From long video to vertical clips</h2>
           <p>
             The studio renders private vertical excerpts from supported source
-            catalogs. Highlight selection, captioned batches, and a browser
-            editor are in development.
+            catalogs. Highlight selection is available. Captioned batches and a
+            browser editor are in development.
           </p>
           <a
             className="source-link"

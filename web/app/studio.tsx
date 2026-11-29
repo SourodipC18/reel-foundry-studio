@@ -2,6 +2,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createClient, type User } from "@supabase/supabase-js";
 
+import Highlights, { type Analysis } from "./highlights";
+
 type Job = {
   id: string;
   video_id: string;
@@ -63,6 +65,7 @@ export default function Studio({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [analyses, setAnalyses] = useState<Analysis[]>([]);
   const [version, refresh] = useState(0);
   const [player, setPlayer] = useState<{ id: string; url: string } | null>(
     null,
@@ -81,12 +84,14 @@ export default function Studio({
         setUser(null);
         setLoading(false);
         setJobs([]);
+        setAnalyses([]);
         setPlayer(null);
         return;
       }
       if (checkedUser.current !== session.user.id) {
         setUser(null);
         setJobs([]);
+        setAnalyses([]);
         setPlayer(null);
         setLoading(true);
       }
@@ -127,7 +132,24 @@ export default function Studio({
       if (!alive) return;
       if (error)
         setNotice("Could not load your jobs. The studio will try again.");
-      else setJobs(data || []);
+      else {
+        setJobs(data || []);
+        const ready =
+          data?.filter((job) => job.status === "ready").map((job) => job.id) ??
+          [];
+        if (ready.length) {
+          const { data: loaded, error: analysisError } = await db!
+            .from("source_analyses")
+            .select(
+              "job_id,status,progress,detail,duration_ms,coverage,candidates,wider_candidates",
+            )
+            .in("job_id", ready);
+          if (!alive) return;
+          if (analysisError)
+            setNotice("Could not load highlights. The studio will try again.");
+          else setAnalyses(loaded ?? []);
+        } else setAnalyses([]);
+      }
       timer = setTimeout(() => void poll(), 4000);
     }
     void poll();
@@ -349,6 +371,32 @@ export default function Studio({
                 )}
                 {player?.id === job.id && (
                   <video controls playsInline autoPlay src={player.url} />
+                )}
+                {job.status === "ready" && (
+                  <Highlights
+                    analysis={analyses.find((item) => item.job_id === job.id)}
+                    videoId={job.video_id}
+                    queue={async () => {
+                      const { error } = await db!.rpc("queue_analysis", {
+                        p_job_id: job.id,
+                      });
+                      if (error) throw error;
+                      setAnalyses((items) => [
+                        ...items.filter((item) => item.job_id !== job.id),
+                        {
+                          job_id: job.id,
+                          status: "queued",
+                          progress: 0,
+                          detail: null,
+                          duration_ms: null,
+                          coverage: null,
+                          candidates: null,
+                          wider_candidates: null,
+                        },
+                      ]);
+                      refresh((version) => version + 1);
+                    }}
+                  />
                 )}
               </article>
             ))

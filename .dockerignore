@@ -4,3 +4,4 @@
 !phase0/*.py
 !worker/
 !worker/*.py
+!worker/requirements.txt

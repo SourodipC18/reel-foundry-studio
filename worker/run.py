@@ -1,6 +1,8 @@
 """Durable, single-job worker. Storage and job writes are fenced by the claim token."""
 import argparse
 import datetime as dt
+import hashlib
+from contextlib import contextmanager
 import json
 import os
 import subprocess
@@ -11,7 +13,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
-from urllib.error import HTTPError
+
 
 PHASE0 = Path(__file__).resolve().parents[1] / "phase0"
 sys.path.insert(0, str(PHASE0))
@@ -25,7 +27,7 @@ class Backend:
         self.origin = (os.getenv("SUPABASE_URL") or os.environ["NEXT_PUBLIC_SUPABASE_URL"]).rstrip("/")
         self.key = os.getenv("SUPABASE_SECRET_KEY") or os.environ["SUPABASE_SERVICE_ROLE_KEY"]
 
-    def request(self, method, path, data=None, content=None, mime="application/json", extra=None):
+    def request(self, method, path, data=None, content=None, mime="application/json", extra=None, raw=False):
         headers = {"apikey": self.key, "Content-Type": mime, **(extra or {})}
         if self.key.count(".") == 2:
             headers["Authorization"] = "Bearer " + self.key
@@ -33,14 +35,15 @@ class Backend:
         req = Request(self.origin + path, data=body, method=method, headers=headers)
         with urlopen(req, timeout=60) as res:
             payload = res.read()
-            return json.loads(payload) if payload else None
+            return payload if raw else json.loads(payload) if payload else None
 
     def update(self, job, **fields):
-        query = urlencode({"id": "eq."+job["id"], "lease": "eq."+job["lease"], "select":"id"})
+        table, identifier = ("source_analyses", "job_id") if "job_id" in job else ("render_jobs", "id")
+        query = urlencode({identifier: "eq."+job[identifier], "lease": "eq."+job["lease"], "select": identifier})
         now = dt.datetime.now(dt.timezone.utc)
         fields["updated_at"] = now.isoformat()
         fields["lease_until"] = (now + dt.timedelta(minutes=3)).isoformat() if fields.get("lease", True) else None
-        rows = self.request("PATCH", "/rest/v1/render_jobs?"+query, fields, extra={"Prefer":"return=representation"})
+        rows = self.request("PATCH", f"/rest/v1/{table}?"+query, fields, extra={"Prefer":"return=representation"})
         if not rows:
             raise RuntimeError("Claim no longer belongs to this worker.")
 
@@ -49,7 +52,8 @@ class Backend:
                      extra={"x-upsert":"true"})
 
 
-def process(db, job):
+@contextmanager
+def hold_lease(db, job):
     lost = threading.Event()
     done = threading.Event()
     def heartbeat():
@@ -65,6 +69,19 @@ def process(db, job):
         if lost.is_set():
             raise RuntimeError("Worker lease could not be renewed.")
 
+    try:
+        yield check
+    finally:
+        done.set()
+        thread.join(2)
+
+
+def process(db, job):
+    with hold_lease(db, job) as check:
+        process_render(db, job, check)
+
+
+def process_render(db, job, check):
     try:
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp) / "source"
@@ -113,9 +130,52 @@ def process(db, job):
             detail = "The worker could not complete this render. Retry the source."
         print("Job failed", job["id"], type(exc).__name__, flush=True)
         db.update(job, status="failed", detail=detail, lease=None)
-    finally:
-        done.set()
-        thread.join(2)
+
+
+def restore_source(db, manifest, target, check):
+    digest = hashlib.sha256()
+    written = 0
+    with target.open("wb") as output:
+        for key in manifest["parts"]:
+            check()
+            chunk = db.request("GET", "/storage/v1/object/foundry-media/"+key, raw=True)
+            written += len(chunk)
+            if written > manifest["bytes"] or len(chunk) > CHUNK:
+                raise ValueError("Stored source has an unexpected size.")
+            digest.update(chunk)
+            output.write(chunk)
+    if written != manifest["bytes"] or digest.hexdigest() != manifest["sha256"]:
+        raise ValueError("Stored source did not pass integrity verification.")
+
+
+def process_analysis(db, job):
+    from analyze import scan
+
+    with hold_lease(db, job) as check, tempfile.TemporaryDirectory() as temp:
+        try:
+            directory = Path(temp)
+            source = directory / "source.mp4"
+            restore_source(db, job["source"], source, check)
+            info = inspect(source)
+            duration = round(float(info["format"]["duration"]) * 1000)
+            has_audio = any(stream["codec_type"] == "audio" for stream in info["streams"])
+            started = time.monotonic()
+
+            def advance(stage, progress, checkpoint):
+                check()
+                snapshot = {"checkpoint": checkpoint} if checkpoint is not None else {}
+                db.update(job, status=stage, progress=progress, **snapshot)
+
+            result = scan(source, duration, has_audio, directory, advance, job["checkpoint"])
+            check()
+            result["coverage"]["elapsed_scan_seconds"] = round(time.monotonic() - started, 1)
+            detail = None
+            if len(result["candidates"]) < 10:
+                detail = "This source yielded fewer than ten distinct passages with enough dialogue or action."
+            db.update(job, **result, detail=detail, status="ready", progress=100, checkpoint=None, lease=None)
+        except Exception as exc:
+            print("Source analysis failed", job["job_id"], type(exc).__name__, str(exc)[:180], flush=True)
+            db.update(job, status="failed", detail="Analysis was interrupted. Retry to resume saved coverage.", lease=None)
 
 
 def main():
@@ -128,9 +188,13 @@ def main():
             rows = db.request("POST","/rest/v1/rpc/claim_render",{})
             if rows:
                 process(db, rows[0])
+            else:
+                analysis = db.request("POST", "/rest/v1/rpc/claim_analysis", {})
+                if analysis:
+                    process_analysis(db, analysis[0])
             if args.once:
                 return
-            time.sleep(1 if rows else 10)
+            time.sleep(1 if rows else 8)
         except (OSError, RuntimeError, ValueError) as exc:
             if args.once:
                 raise
