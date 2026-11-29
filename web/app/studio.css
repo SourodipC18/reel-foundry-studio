@@ -252,3 +252,10 @@ input:focus-visible {
 .account form {
   max-width: 28rem;
 }
+
+.source-link {
+  display: inline-block;
+  margin-top: 8px;
+  color: var(--lime);
+  text-underline-offset: 0.25em;
+}

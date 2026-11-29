@@ -6,7 +6,7 @@ A private, multi-creator clipping studio. Phase 1 accepts a YouTube watch or sho
 
 ## Sign in and use the studio
 
-The owner account uses the email of the Vercel project owner. The initial password is stored in the new project's Supabase Vault as `studio_initial_password`. Open the Supabase resource through Vercel, then open Vault and reveal that entry. After signing in, choose **Account settings → Change password**. The Vault entry contains only the initial password.
+The public homepage introduces the project. Open the owner workspace at `/owner` to sign in. The deployed project grants studio access to its single owner account. The password is stored in the project's Supabase Vault. Use **Account settings → Change password** after first login. For a self-hosted instance, provision your own owner in Supabase Auth and add the account to `studio_members`.
 
 Paste a URL into **Source desk** and choose **Render excerpt**. You can close the browser and return to the same account to watch the completed export. Downloads are signed for five minutes. Press **Play excerpt** or **Download MP4** to get a fresh link. Repeating a successful submission reopens the existing result.
 
@@ -28,7 +28,7 @@ Additional local PostgreSQL tests exercised membership checks, duplicate submiss
 
 ## Development and operations
 
-The database migration is under `supabase/migrations`. Connect a dedicated Supabase project and apply the migration before enabling the worker. Give invited accounts a row in `studio_members` using an administrator connection. The web app uses only the Supabase origin and publishable key. The worker uses the Supabase origin and server secret. The Marketplace integration provides these settings on the deployed project.
+The database migrations are under `supabase/migrations`. Connect a dedicated Supabase project and apply them in filename order before enabling the worker. Disable public and anonymous signup in the Supabase Auth settings. Give invited accounts a row in `studio_members` using an administrator connection. The web app uses only the Supabase origin and publishable key. The worker uses the Supabase origin and server secret. The Marketplace integration provides these settings on the deployed project.
 
 The repository defaults to zero daemon instances. Production has a one-instance override in `iad1`. To pause it after use, run `vercel daemons scale renderer iad1=0` from the linked project. To resume processing run `vercel daemons scale renderer iad1=1`. Queued jobs remain in PostgreSQL.
 

@@ -20,6 +20,15 @@ await db.exec(
     "utf8",
   ),
 );
+await db.exec(
+  await readFile(
+    new URL(
+      "../supabase/migrations/20261129000200_workspace_access.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
 const alice = "00000000-0000-0000-0000-000000000001",
   bob = "00000000-0000-0000-0000-000000000002";
 const query = async (sql, args = []) => (await db.query(sql, args)).rows;
@@ -33,6 +42,10 @@ const enqueue = async (key) =>
   (await query("select queue_source($1) id", [key]))[0].id;
 const claim = async () => (await query("select * from claim_render()"))[0];
 await login(alice);
+assert.equal(
+  (await query("select has_studio_access() allowed"))[0].allowed,
+  true,
+);
 const id = await enqueue("J7DzL2_Na80");
 assert.equal(await enqueue("J7DzL2_Na80"), id);
 await enqueue("QQV-0OUGxGs");
@@ -42,6 +55,10 @@ await assert.rejects(
   /permission denied/,
 );
 await login(bob);
+assert.equal(
+  (await query("select has_studio_access() allowed"))[0].allowed,
+  false,
+);
 await assert.rejects(() => enqueue("QQV-0OUGxGs"), /invitation/);
 assert.equal((await query("select id from render_jobs")).length, 0);
 await db.exec("reset role; set role service_role");
@@ -81,7 +98,15 @@ assert.deepEqual(
 );
 await login(bob);
 assert.equal((await query("select name from storage.objects")).length, 0);
+await db.exec("reset role; delete from studio_members");
+await login(alice);
+assert.equal((await query("select id from render_jobs")).length, 0);
+assert.equal((await query("select name from storage.objects")).length, 0);
 await db.exec("reset role; set role anon");
+await assert.rejects(
+  () => query("select has_studio_access()"),
+  /permission denied/,
+);
 await assert.rejects(() => enqueue("AAAAAAAAAAA"), /permission denied/);
 await db.close();
 console.log(

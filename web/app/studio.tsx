@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createClient, type User } from "@supabase/supabase-js";
 
 type Job = {
@@ -67,17 +67,52 @@ export default function Studio({
   const [player, setPlayer] = useState<{ id: string; url: string } | null>(
     null,
   );
+  const checkedUser = useRef<string | null>(null);
   useEffect(() => {
     if (!db) return;
+    let active = true;
+    let authRevision = 0;
+    let timer: ReturnType<typeof setTimeout>;
     const { data } = db.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-      setLoading(false);
+      clearTimeout(timer);
+      const revision = ++authRevision;
       if (!session) {
+        checkedUser.current = null;
+        setUser(null);
+        setLoading(false);
         setJobs([]);
         setPlayer(null);
+        return;
       }
+      if (checkedUser.current !== session.user.id) {
+        setUser(null);
+        setJobs([]);
+        setPlayer(null);
+        setLoading(true);
+      }
+      // Supabase Auth callbacks run under its session lock.
+      timer = setTimeout(async () => {
+        const { data: allowed, error } = await db.rpc("has_studio_access");
+        if (!active || revision !== authRevision) return;
+        if (!allowed || error) {
+          setNotice(
+            error
+              ? "Could not verify workspace access. Sign in again."
+              : "This account does not have access to the studio.",
+          );
+          await db.auth.signOut({ scope: "local" });
+          return;
+        }
+        checkedUser.current = session.user.id;
+        setUser(session.user);
+        setLoading(false);
+      }, 0);
     });
-    return () => data.subscription.unsubscribe();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      data.subscription.unsubscribe();
+    };
   }, [db]);
   useEffect(() => {
     if (!db || !user) return;
