@@ -1,6 +1,7 @@
 """Research CLI: resolve a YouTube URL against an independent publisher catalog."""
 import argparse
 import os
+import commons
 from catalogs import resolve
 import hashlib
 import json
@@ -114,18 +115,30 @@ def acquire(url, directory, receipt):
             with path.open("rb") as reader:
                 save_media(reader, os.fstat(reader.fileno()).st_size, directory, receipt)
             return 0
-    if meta["author_url"].rstrip("/").lower() not in {"https://www.youtube.com/@mitocw", "https://www.youtube.com/user/mit"}:
-        receipt.update(status="source_unavailable", reason="No connected creator catalog supplies the full published edit for this ID.")
+    if meta["author_url"].rstrip("/").lower() in {"https://www.youtube.com/@mitocw", "https://www.youtube.com/user/mit"}:
+        if acquire_mit(key, directory, receipt):
+            return 0
+    match = commons.discover(key, meta["title"])
+    if not match:
+        receipt.update(status="source_unavailable", reason="No matching licensed public video or approved catalog source was found.")
         return 2
+    receipt.update(match)
+    with commons.open_url(match["media_url"]) as response:
+        if response.status != 200:
+            raise ValueError("Expected full public media response.")
+        save_media(response, match["archive_bytes"], directory, receipt, expected_sha1=match["archive_sha1"])
+    return 0
+
+
+def acquire_mit(key, directory, receipt):
     # Public noncommercial reference catalog; publisher metadata supplies all ID mappings.
     index = CourseIndex()
     index.feed(read_document(CATALOG))
     if not index.pages:
         raise ValueError("The reference catalog could not be parsed.")
-    receipt.update(catalog=CATALOG, catalog_entries=len(index.pages))
     if key not in index.pages:
-        receipt.update(status="source_unavailable", reason="No connected creator catalog supplies the full published edit for this ID.")
-        return 2
+        return False
+    receipt.update(catalog=CATALOG, catalog_entries=len(index.pages))
     page = index.pages[key]
     resource = Resource(key)
     resource.feed(read_document(page))
@@ -137,11 +150,12 @@ def acquire(url, directory, receipt):
         if response.status != 200:
             raise ValueError("Expected full media response.")
         save_media(response, response.headers.get("Content-Length"), directory, receipt)
-    return 0
+    return True
 
 
-def save_media(reader, expected, directory, receipt):
+def save_media(reader, expected, directory, receipt, expected_sha1=None):
     digest = hashlib.sha256()
+    archive_hash = hashlib.sha1() if expected_sha1 else None
     size = 0
     with (directory / "source.partial").open("xb") as output:
         if expected and int(expected) > 2_000_000_000:
@@ -150,10 +164,14 @@ def save_media(reader, expected, directory, receipt):
             size += len(block)
             if size > 2_000_000_000:
                 raise ValueError("Source exceeds the local experiment limit.")
+            if archive_hash:
+                archive_hash.update(block)
             digest.update(block)
             output.write(block)
         if not size or (expected and size != int(expected)):
             raise ValueError("Incomplete media download.")
+    if archive_hash and archive_hash.hexdigest() != expected_sha1:
+        raise ValueError("Public media failed the archive checksum.")
     (directory / "source.partial").rename(directory / "source.mp4")
     receipt.update(status="source_downloaded", bytes=size, sha256=digest.hexdigest())
     return 0

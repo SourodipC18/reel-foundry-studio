@@ -98,7 +98,7 @@ def process_render(db, job, check):
             receipt = json.loads((folder/"acquisition.json").read_text())
             meta = {"title":receipt.get("title"), "creator":receipt.get("creator")}
             if result.returncode == 2:
-                db.update(job, **meta, status="unavailable", detail="No connected catalog has the approved full edit for this video.", lease=None)
+                db.update(job, **meta, status="unavailable", detail="No matching licensed public video or approved catalog source was found.", lease=None)
                 return
             if result.returncode:
                 raise ValueError("Source acquisition failed. Verify the publisher is available, then retry.")
@@ -122,7 +122,10 @@ def process_render(db, job, check):
             db.put(export,(folder/"excerpt.mp4").read_bytes(),"video/mp4")
             manifest = json.loads((folder/"verification.json").read_text())
             manifest.update(parts=keys)
-            db.update(job, status="ready", source=manifest, export_key=export, lease=None)
+            detail = None
+            if receipt.get("catalog") == "Wikimedia Commons":
+                detail = f"Source: Wikimedia Commons. Credit: {receipt['attribution_author']}. License: {receipt['license']}."
+            db.update(job, status="ready", detail=detail, source=manifest, export_key=export, lease=None)
     except Exception as exc:
         if isinstance(exc, ValueError):
             detail = str(exc) if str(exc).startswith(("Source acquisition", "The source must")) else "Invalid source or catalog response."
@@ -169,6 +172,8 @@ def process_analysis(db, job):
             result = scan(source, duration, has_audio, directory, advance, job["checkpoint"])
             check()
             result["coverage"]["elapsed_scan_seconds"] = round(time.monotonic() - started, 1)
+            if job["source"].get("catalog") == "Wikimedia Commons":
+                result["coverage"]["public_source_url"] = job["source"]["media_url"]
             detail = None
             if len(result["candidates"]) < 10:
                 detail = "This source yielded fewer than ten distinct passages with enough dialogue or action."

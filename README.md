@@ -1,6 +1,6 @@
 # Reel Foundry
 
-Reel Foundry is an owner-only clipping studio for connected creator catalogs. Paste a YouTube watch or shortened URL to get a 15-second portrait excerpt, then scan the full source for ranked highlights. Each pick includes original timestamps, a transcript excerpt when speech is present, an editorial score, and a link to watch that moment. Phase 3 adds automatic captioned Reel exports.
+Reel Foundry is an owner-only clipping studio for connected creator catalogs and eligible publicly licensed videos. Paste a YouTube watch or shortened URL to get a 15-second portrait excerpt, then scan the full source for ranked highlights. Each pick includes original timestamps, a transcript excerpt when speech is present, an editorial score, and a link to watch that moment. Phase 3 adds automatic captioned Reel exports.
 
 [Production studio](https://reel-foundry-studio.vercel.app) · [Phase 0 source experiment](phase0/README.md) · [Excerpt verification](evidence/phase1-production.json) · [Highlight verification](evidence/phase2-production.json)
 
@@ -30,7 +30,8 @@ Additional local PostgreSQL tests exercised membership checks, duplicate submiss
 - PostgreSQL stores jobs and source manifests. The worker claims jobs atomically, renews its lease, and can reclaim an interrupted job. Ownership policies protect each workspace.
 - A Vercel daemon runs the Python worker with FFmpeg and FFprobe. The worker streams approved source bytes to its temporary filesystem, splits originals into 16 MiB private storage objects, and publishes the output only after verification. Each workspace can have two active jobs, and this worker processes one at a time.
 - The analysis worker runs a pinned Whisper tiny model locally on its CPU to obtain word timestamps. It uses transcript phrasing, pauses, audio and movement to rank passages, then samples the leading candidates at a higher frame rate. The editorial score estimates suitability for clipping. Full transcripts and resumable checkpoints are restricted to the backend.
-- The production source adapter is live for MIT's 18.06 publisher catalog. The generic reader accepts existing, publisher-generated indexes and can be scoped per workspace via `WORKSPACE_CATALOGS` on hosts with mounted archives. Production partner catalogs, including Vyro, still require a permitted full-source integration. An unconnected source receives an actionable status.
+- The shared public importer searches Wikimedia Commons by exact YouTube ID across channels. It checks the source credit, title, review status, reuse license, video format, file size, checksum, and archive duration. A match needs no channel setup. Credits and license information travel with the rendered excerpt. Highlight timestamps refer to the verified Commons copy. A YouTube listing on its own supplies no source file. [Commons file information](https://www.mediawiki.org/wiki/API:Imageinfo)
+- The MIT source adapter is live for MIT's 18.06 publisher catalog. The generic reader accepts existing, publisher-generated indexes and can be scoped per workspace via `WORKSPACE_CATALOGS` on hosts with mounted archives. Production partner catalogs, including Vyro, still require a permitted full-source integration. An unconnected source receives an actionable status.
 - This deployment uses Vercel Hobby and Supabase Free. The live test's estimated incremental provider charge is $0. One 1 GiB renderer remains active in production so it can receive new jobs. Idle time consumes Vercel's team-wide 420 GB-hour monthly daemon allocation. Its time to exhaustion depends on other team usage. The separate Supabase Free project has 1 GB of file storage. [Daemon quotas](https://vercel.com/docs/daemons/limits) · [Supabase pricing](https://supabase.com/pricing)
 
 ## Development and operations
@@ -44,7 +45,7 @@ npm ci --prefix web
 npm run build --prefix web
 npm ci --prefix tests
 npm test --prefix tests
-python3 phase0/test_catalogs.py
+python3 -m unittest discover -s phase0
 # In a Python 3.12 virtual environment
 python3 -m pip install -r worker/requirements.txt
 python3 -m unittest discover -s worker -v

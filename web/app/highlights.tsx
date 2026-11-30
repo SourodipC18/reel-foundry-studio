@@ -23,6 +23,7 @@ export type Analysis = {
     visual_samples: number;
     audio_samples: number;
     elapsed_scan_seconds: number;
+    public_source_url?: string;
   } | null;
   candidates: Candidate[] | null;
   wider_candidates: Candidate[] | null;
@@ -169,7 +170,9 @@ export default function Highlights({
               )}
               <a
                 className="source-link"
-                href={`https://www.youtube.com/watch?v=${videoId}&t=${Math.floor(candidate.start_ms / 1000)}s`}
+                href={coverage?.public_source_url?.startsWith("https://upload.wikimedia.org/")
+                  ? `${coverage.public_source_url}#t=${candidate.start_ms / 1000}`
+                  : `https://www.youtube.com/watch?v=${videoId}&t=${Math.floor(candidate.start_ms / 1000)}s`}
                 target="_blank"
                 rel="noreferrer"
               >

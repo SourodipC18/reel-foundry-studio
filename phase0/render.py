@@ -33,10 +33,12 @@ def main():
     duration = float(info["format"]["duration"])
     if duration < 15:
         raise SystemExit("Source is shorter than the 15-second experiment excerpt.")
+    if "archive_duration_seconds" in receipt and abs(receipt["archive_duration_seconds"] - duration) > 1:
+        raise ValueError("Source duration differs from the catalog record.")
     start = min(60, duration - 15)
     excerpt = folder / "excerpt.mp4"
     video_filter = "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30"
-    credit = f"Excerpted and fitted vertically from {receipt['title']} by {receipt['creator']}. {receipt['watch_url']}"
+    credit = f"Excerpted and fitted vertically from {receipt['title']} by {receipt.get('attribution_author') or receipt['creator']}. {receipt['watch_url']}"
     if receipt.get("license"):
         credit += f" | {receipt['publisher_page']} | {receipt['license']}"
     subprocess.run([FFMPEG, "-nostdin", "-v", "error", "-n", "-ss", str(start), "-i", str(source),

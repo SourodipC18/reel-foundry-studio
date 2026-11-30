@@ -305,8 +305,8 @@ export default function Studio({
           <div className="panel">
             <h2>New source</h2>
             <p>
-              Submit a video from a connected catalog to render a 15-second
-              vertical proof.
+              Paste a YouTube link to render a 15-second excerpt. The studio checks
+              connected catalogs and licensed videos on Wikimedia Commons.
             </p>
             <form className="source-form" onSubmit={submit}>
               <label>
