@@ -60,7 +60,7 @@ Additional local PostgreSQL tests exercised membership checks, duplicate submiss
 
 The database migrations are under `supabase/migrations`. Connect a dedicated Supabase project and apply them in filename order before enabling the worker. Disable public and anonymous signup in the Supabase Auth settings. The production deployment also applies `supabase/ops/lock-owner-signups.sql` after provisioning the owner. This database lock blocks account creation, including administrator-created accounts, until an administrator removes the named trigger. Give invited accounts a row in `studio_members` using an administrator connection. The web app uses only the Supabase origin and publishable key. The worker uses the Supabase origin and server secret. The Marketplace integration provides these settings on the deployed project.
 
-The repository defaults to zero daemon instances. Production has a one-instance override in `iad1`. To pause it after use, run `vercel daemons scale renderer iad1=0` from the linked project. To resume processing run `vercel daemons scale renderer iad1=1`. Queued jobs remain in PostgreSQL.
+The deployment requests one renderer in `iad1` so the production queue has a worker after release. Verify readiness with `vercel daemons inspect renderer` and check that a submitted job leaves the queue. To pause it after use, run `vercel daemons scale renderer iad1=0` from the linked project. To resume processing run `vercel daemons scale renderer iad1=1`. Queued jobs remain in PostgreSQL.
 
 ```sh
 npm ci --prefix web

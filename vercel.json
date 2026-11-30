@@ -14,7 +14,7 @@
       "root": ".",
       "entrypoint": "Dockerfile",
       "command": ["python", "-u", "worker/run.py"],
-      "instances": { "iad1": 0 },
+      "instances": { "iad1": 1 },
       "resources": { "requests": { "memory": "1Gi" } }
     }
   }
