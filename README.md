@@ -1,6 +1,6 @@
 # Reel Foundry
 
-Reel Foundry is an owner-only clipping studio for connected creator catalogs and eligible publicly licensed videos. Paste a YouTube watch or shortened URL to get a 15-second portrait excerpt, then scan the full source for ranked highlights. Each pick includes original timestamps, a transcript excerpt when speech is present, an editorial score, and a link to watch that moment. Phase 3 adds automatic captioned Reel exports.
+Reel Foundry is an owner-only studio that turns supported YouTube links into downloadable, captioned vertical Reels. It can acquire footage from connected publisher catalogs and eligible openly licensed copies on Wikimedia Commons.
 
 [Production studio](https://reel-foundry-studio.vercel.app) · [Phase 0 source experiment](phase0/README.md) · [Excerpt verification](evidence/phase1-production.json) · [Highlight verification](evidence/phase2-production.json)
 
@@ -8,9 +8,9 @@ Reel Foundry is an owner-only clipping studio for connected creator catalogs and
 
 The public homepage introduces the project. Open the owner workspace at `/owner` to sign in. The deployed project grants studio access to its single owner account. The password is stored in the project's Supabase Vault. Use **Account settings → Change password** after first login. For a self-hosted instance, provision your own owner in Supabase Auth and add the account to `studio_members`.
 
-Paste a URL into **Source desk** and choose **Render excerpt**. You can close the browser and return to the same account to watch the completed export. Downloads are signed for five minutes. Press **Play excerpt** or **Download MP4** to get a fresh link. Repeating a successful submission reopens the existing result.
+Paste a YouTube watch link or shortened link, choose 5–10 Reels (default 8), and select **Generate Reels**. The worker retrieves the source, finds highlights and renders each one. Close the tab and return to the same account at any time. Each finished Reel has private MP4 playback and download. Spoken clips also have an SRT download. Timed captions are burned into the MP4, with high-contrast text and the full source frame preserved.
 
-After the excerpt is ready, choose **Find highlights**. The worker scans the full timeline in overlapping two-minute windows and checkpoints each window. You can close the browser while it runs. Return to review eight picks by default, choose any count from five to ten, or select **Review more candidates**. Switching between 15–60 seconds and 8–90 seconds reuses the saved analysis. Short or repetitive footage may yield fewer picks. Open **Analysis coverage** to inspect the scanned ranges.
+A short or repetitive video may yield fewer distinct Reels. Submit the same link to retry failed work or increase the count. Completed exports and the full-source analysis are reused. Open **Source highlights** to review the ranked passages and scan coverage. No Vyro account is required. A link still needs a matching accessible video file.
 
 ## Production verification
 

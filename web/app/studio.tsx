@@ -4,7 +4,10 @@ import { createClient, type User } from "@supabase/supabase-js";
 
 import Highlights, { type Analysis } from "./highlights";
 
+import ReelExports, { type Reel } from "./reel-exports";
+
 type Job = {
+  reel_count: number | null;
   id: string;
   video_id: string;
   status: string;
@@ -14,7 +17,8 @@ type Job = {
   created_at: string;
   export_key: string | null;
 };
-const columns = "id,video_id,status,title,creator,detail,created_at,export_key";
+const columns =
+  "id,video_id,status,title,creator,detail,created_at,export_key,reel_count";
 const stages: Record<string, string> = {
   queued: "Queued",
   acquiring: "Finding full source",
@@ -65,6 +69,7 @@ export default function Studio({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [reels, setReels] = useState<Reel[]>([]);
   const [analyses, setAnalyses] = useState<Analysis[]>([]);
   const [version, refresh] = useState(0);
   const [player, setPlayer] = useState<{ id: string; url: string } | null>(
@@ -84,6 +89,7 @@ export default function Studio({
         setUser(null);
         setLoading(false);
         setJobs([]);
+        setReels([]);
         setAnalyses([]);
         setPlayer(null);
         return;
@@ -91,6 +97,7 @@ export default function Studio({
       if (checkedUser.current !== session.user.id) {
         setUser(null);
         setJobs([]);
+        setReels([]);
         setAnalyses([]);
         setPlayer(null);
         setLoading(true);
@@ -148,6 +155,17 @@ export default function Studio({
           if (analysisError)
             setNotice("Could not load highlights. The studio will try again.");
           else setAnalyses(loaded ?? []);
+          const result = await db!
+            .from("reels")
+            .select(
+              "reel_id,job_id,position,status,candidate,export_key,subtitle_key",
+            )
+            .in("job_id", ready)
+            .order("position");
+          if (!alive) return;
+          if (result.error)
+            setNotice("Could not load your Reels. The studio will try again.");
+          else setReels(result.data ?? []);
         } else setAnalyses([]);
       }
       timer = setTimeout(() => void poll(), 4000);
@@ -174,8 +192,11 @@ export default function Studio({
         if (error) throw error;
       } else {
         const id = parseLink(String(data.get("url")));
-        const { error } = await db.rpc("queue_source", { p_video_id: id });
-        if (error) throw error;
+        const { error } = await db.rpc("generate_reels", {
+          p_video_id: id,
+          p_count: Number(data.get("count")),
+        });
+        if (error) throw Error(error.message);
         refresh((v) => v + 1);
         form.reset();
       }
@@ -208,24 +229,20 @@ export default function Studio({
       setBusy(false);
     }
   }
-  async function open(job: Job, download = false) {
-    if (!db || !job.export_key) return;
+  async function openFile(id: string, key: string | null, filename?: string) {
+    if (!db || !key) return;
     const { data, error } = await db.storage
       .from("foundry-media")
-      .createSignedUrl(
-        job.export_key,
-        300,
-        download ? { download: job.video_id + ".mp4" } : undefined,
-      );
+      .createSignedUrl(key, 300, filename ? { download: filename } : undefined);
     if (error || !data) {
       setNotice("Could not open this private export. Please try again.");
       return;
     }
-    if (download) {
+    if (filename) {
       const a = document.createElement("a");
       a.href = data.signedUrl;
       a.click();
-    } else setPlayer({ id: job.id, url: data.signedUrl });
+    } else setPlayer({ id, url: data.signedUrl });
   }
   return (
     <main>
@@ -300,13 +317,13 @@ export default function Studio({
       ) : (
         <section className="workspace">
           <h1>
-            Source <em>desk.</em>
+            Reel <em>studio.</em>
           </h1>
           <div className="panel">
-            <h2>New source</h2>
+            <h2>Generate Reels</h2>
             <p>
-              Paste a YouTube link to render a 15-second excerpt. The studio checks
-              connected catalogs and licensed videos on Wikimedia Commons.
+              Paste a supported YouTube link. Your Reels will appear here as
+              each one finishes.
             </p>
             <form className="source-form" onSubmit={submit}>
               <label>
@@ -318,8 +335,16 @@ export default function Studio({
                   required
                 />
               </label>
+              <label className="highlight-count">
+                Reels
+                <select name="count" defaultValue="8">
+                  {[5, 6, 7, 8, 9, 10].map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
               <button disabled={busy}>
-                {busy ? "Submitting…" : "Render excerpt"}
+                {busy ? "Submitting…" : "Generate Reels"}
               </button>
             </form>
           </div>
@@ -340,14 +365,22 @@ export default function Studio({
                       {new Date(job.created_at).toLocaleDateString()}
                     </p>
                   </div>
-                  {job.status === "ready" && (
+                  {job.status === "ready" && !job.reel_count && (
                     <div className="actions">
-                      <button onClick={() => void open(job)}>
+                      <button
+                        onClick={() => void openFile(job.id, job.export_key)}
+                      >
                         Play excerpt
                       </button>
                       <button
                         className="quiet"
-                        onClick={() => void open(job, true)}
+                        onClick={() =>
+                          void openFile(
+                            job.id,
+                            job.export_key,
+                            job.video_id + ".mp4",
+                          )
+                        }
                       >
                         Download MP4
                       </button>
@@ -373,30 +406,51 @@ export default function Studio({
                   <video controls playsInline autoPlay src={player.url} />
                 )}
                 {job.status === "ready" && (
-                  <Highlights
-                    analysis={analyses.find((item) => item.job_id === job.id)}
-                    videoId={job.video_id}
-                    queue={async () => {
-                      const { error } = await db!.rpc("queue_analysis", {
-                        p_job_id: job.id,
-                      });
-                      if (error) throw error;
-                      setAnalyses((items) => [
-                        ...items.filter((item) => item.job_id !== job.id),
-                        {
-                          job_id: job.id,
-                          status: "queued",
-                          progress: 0,
-                          detail: null,
-                          duration_ms: null,
-                          coverage: null,
-                          candidates: null,
-                          wider_candidates: null,
-                        },
-                      ]);
-                      refresh((version) => version + 1);
-                    }}
-                  />
+                  <div>
+                    {job.reel_count && (
+                      <ReelExports
+                        requested={job.reel_count}
+                        items={reels.filter(
+                          (r) =>
+                            r.job_id === job.id &&
+                            r.position <= job.reel_count!,
+                        )}
+                        analysis={analyses.find((a) => a.job_id === job.id)}
+                        videoId={job.video_id}
+                        player={player}
+                        openFile={openFile}
+                      />
+                    )}
+                    <details open={!job.reel_count || undefined}>
+                      <summary>Source highlights</summary>
+                      <Highlights
+                        analysis={analyses.find(
+                          (item) => item.job_id === job.id,
+                        )}
+                        videoId={job.video_id}
+                        queue={async () => {
+                          const { error } = await db!.rpc("queue_analysis", {
+                            p_job_id: job.id,
+                          });
+                          if (error) throw error;
+                          setAnalyses((items) => [
+                            ...items.filter((item) => item.job_id !== job.id),
+                            {
+                              job_id: job.id,
+                              status: "queued",
+                              progress: 0,
+                              detail: null,
+                              duration_ms: null,
+                              coverage: null,
+                              candidates: null,
+                              wider_candidates: null,
+                            },
+                          ]);
+                          refresh((version) => version + 1);
+                        }}
+                      />
+                    </details>
+                  </div>
                 )}
               </article>
             ))

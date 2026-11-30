@@ -25,9 +25,8 @@ export default function Home() {
         <div className="auth">
           <h2>From long video to vertical clips</h2>
           <p>
-            The studio renders private vertical excerpts from supported source
-            catalogs. Highlight selection is available. Captioned batches and a
-            browser editor are in development.
+            Generate captioned vertical Reels from supported YouTube links. Each
+            finished Reel is available for private playback and download.
           </p>
           <a
             className="source-link"

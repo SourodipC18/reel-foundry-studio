@@ -38,6 +38,7 @@ await db.exec(
     "utf8",
   ),
 );
+await db.exec(await readFile(new URL("../supabase/migrations/20261130000100_reels.sql",import.meta.url),"utf8"));
 const alice = "00000000-0000-0000-0000-000000000001",
   bob = "00000000-0000-0000-0000-000000000002";
 const query = async (sql, args = []) => (await db.query(sql, args)).rows;
@@ -148,6 +149,25 @@ assert.equal(
   (await query("select status from source_analyses"))[0].status,
   "ready",
 );
+await assert.rejects(() => query("select generate_reels($1,11)", ["J7DzL2_Na80"]), /5 to 10/);
+await db.exec("reset role");
+await query("update source_analyses set candidates=$2,transcript=$3 where job_id=$1", [id, JSON.stringify(Array.from({length:10},(_,i)=>({title:String(i)}))), '{"words":[]}']);
+await login(alice);
+await query("select generate_reels($1,5)",["J7DzL2_Na80"]);
+await query("select generate_reels($1,5)",["J7DzL2_Na80"]);
+assert.equal((await query("select reel_id from reels")).length,5);
+await db.exec("reset role; set role service_role");
+const claimedReel=(await query("select * from claim_reel()"))[0];
+assert.equal(claimedReel.candidate.title,"0");
+await query("update reels set status='ready',export_key='alice/1.mp4',subtitle_key='alice/1.srt' where reel_id=$1",[claimedReel.reel_id]);
+await db.exec("reset role; insert into storage.objects values ('foundry-media','alice/1.mp4'),('foundry-media','alice/1.srt')");
+await login(alice);
+await query("select generate_reels($1,10)",["J7DzL2_Na80"]);
+assert.equal((await query("select reel_id from reels")).length,10);
+assert.equal((await query("select name from storage.objects where name like 'alice/1.%'")).length,2);
+await login(bob);
+assert.equal((await query("select reel_id from reels")).length,0);
+assert.equal((await query("select name from storage.objects")).length,0);
 await db.exec("reset role; delete from studio_members");
 await login(alice);
 assert.equal((await query("select id from render_jobs")).length, 0);

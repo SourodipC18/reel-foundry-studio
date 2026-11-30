@@ -39,6 +39,8 @@ class Backend:
 
     def update(self, job, **fields):
         table, identifier = ("source_analyses", "job_id") if "job_id" in job else ("render_jobs", "id")
+        if "reel_id" in job:
+            table, identifier = "reels", "reel_id"
         query = urlencode({identifier: "eq."+job[identifier], "lease": "eq."+job["lease"], "select": identifier})
         now = dt.datetime.now(dt.timezone.utc)
         fields["updated_at"] = now.isoformat()
@@ -183,11 +185,49 @@ def process_analysis(db, job):
             db.update(job, status="failed", detail="Analysis was interrupted. Retry to resume saved coverage.", lease=None)
 
 
+def process_reel(db, job, folder):
+    from reels import render_reel
+    with hold_lease(db, job) as check:
+        try:
+            manifest = job["source"]
+            source = folder / manifest["sha256"]
+            if not source.exists():
+                for old in folder.iterdir():
+                    if old.is_file():
+                        old.unlink()
+                partial = folder / "restoring"
+                restore_source(db, manifest, partial, check)
+                partial.rename(source)
+            with tempfile.TemporaryDirectory(dir=folder) as output:
+                dest = Path(output)
+                captions = render_reel(source, dest, job["candidate"], job["words"],
+                                       manifest.get("attribution", "") + " | Reel with timed captions")
+                info = inspect(dest/"reel.mp4")
+                duration = (job["candidate"]["end_ms"] - job["candidate"]["start_ms"]) / 1000
+                if abs(float(info["format"]["duration"])-duration) > .15:
+                    raise ValueError("Reel duration does not match the selected passage.")
+                check()
+                prefix = manifest["parts"][0].rsplit("/",1)[0] + "/reels/" + job["reel_id"] + "/" + job["lease"]
+                mp4, srt = prefix+".mp4", prefix+".srt" if captions else None
+                db.put(mp4,(dest/"reel.mp4").read_bytes(),"video/mp4")
+                if srt:
+                    db.put(srt,(dest/"captions.srt").read_bytes(),"text/plain")
+                db.update(job,status="ready",export_key=mp4,subtitle_key=srt,lease=None)
+        except Exception as exc:
+            print("Reel render failed", job["reel_id"], type(exc).__name__, flush=True)
+            db.update(job,status="failed",lease=None)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     db = Backend()
+    with tempfile.TemporaryDirectory() as cache:
+        run_worker(db, Path(cache), args.once)
+
+
+def run_worker(db, cache, once):
     while True:
         try:
             rows = db.request("POST","/rest/v1/rpc/claim_render",{})
@@ -197,11 +237,16 @@ def main():
                 analysis = db.request("POST", "/rest/v1/rpc/claim_analysis", {})
                 if analysis:
                     process_analysis(db, analysis[0])
-            if args.once:
+                else:
+                    reel = db.request("POST", "/rest/v1/rpc/claim_reel", {})
+                    if reel:
+                        process_reel(db, reel[0], cache)
+                        rows = reel
+            if once:
                 return
             time.sleep(1 if rows else 8)
         except (OSError, RuntimeError, ValueError) as exc:
-            if args.once:
+            if once:
                 raise
             print("Worker requests paused", type(exc).__name__, getattr(exc,"code",""), flush=True)
             time.sleep(15)
