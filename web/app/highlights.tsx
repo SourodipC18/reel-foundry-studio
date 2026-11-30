@@ -31,6 +31,7 @@ export type Analysis = {
 
 const stages: Record<string, string> = {
   queued: "Queued for analysis",
+  cancelled: "Analysis cancelled",
   restoring: "Checking and loading full source",
   scanning: "Scanning audio and video",
   transcribing: "Transcribing with word timestamps",

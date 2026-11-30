@@ -5,6 +5,7 @@ import hashlib
 from contextlib import contextmanager
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 from urllib.parse import urlencode
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -50,6 +52,14 @@ class Backend:
         rows = self.request("PATCH", f"/rest/v1/{table}?"+query, fields, extra={"Prefer":"return=representation"})
         if not rows:
             raise RuntimeError("Claim no longer belongs to this worker.")
+
+    def reserve(self, objects):
+        try:
+            self.request("POST", "/rest/v1/rpc/reserve_outputs", {"p_objects": objects})
+        except HTTPError as exc:
+            if b"900 MiB" in exc.read():
+                raise ValueError("The 900 MiB studio storage limit has been reached.") from exc
+            raise
 
     def put(self, key, content, mime):
         self.request("POST", "/storage/v1/object/foundry-media/"+key, content=content, mime=mime,
@@ -114,6 +124,12 @@ def process_render(db, job, check):
             subprocess.run([sys.executable, str(PHASE0/"render.py"), str(folder)], check=True, timeout=600)
             db.update(job, status="saving")
             prefix = f"{job['user_id']}/{job['id']}/{receipt['sha256']}"
+            export = f"{prefix}/excerpt.mp4"
+            size = source.stat().st_size
+            objects = {f"{prefix}/source-{i:04d}": min(CHUNK, size-offset)
+                       for i, offset in enumerate(range(0, size, CHUNK))}
+            objects[export] = (folder/"excerpt.mp4").stat().st_size
+            db.reserve(objects)
             keys = []
             with source.open("rb") as reader:
                 for index, chunk in enumerate(iter(lambda:reader.read(CHUNK), b"")):
@@ -122,7 +138,6 @@ def process_render(db, job, check):
                     db.put(key, chunk, "application/octet-stream")
                     keys.append(key)
             check()
-            export = f"{prefix}/excerpt.mp4"
             db.put(export,(folder/"excerpt.mp4").read_bytes(),"video/mp4")
             manifest = json.loads((folder/"verification.json").read_text())
             manifest.update(parts=keys)
@@ -132,7 +147,7 @@ def process_render(db, job, check):
             db.update(job, status="ready", detail=detail, source=manifest, export_key=export, lease=None)
     except Exception as exc:
         if isinstance(exc, ValueError):
-            detail = str(exc) if str(exc).startswith(("Source acquisition", "The source must")) else "Invalid source or catalog response."
+            detail = str(exc) if str(exc).startswith(("Source acquisition", "The source must", "The 900 MiB")) else "Invalid source or catalog response."
         else:
             detail = "The worker could not complete this render. Retry the source."
         print("Job failed", job["id"], type(exc).__name__, flush=True)
@@ -248,6 +263,10 @@ def process_reel(db, job, folder):
                 check()
                 prefix = manifest["parts"][0].rsplit("/",1)[0] + "/reels/" + job["reel_id"] + "/" + job["lease"]
                 mp4, srt = prefix+".mp4", prefix+".srt" if captions else None
+                objects = {mp4: (dest/"reel.mp4").stat().st_size}
+                if srt:
+                    objects[srt] = (dest/"captions.srt").stat().st_size
+                db.reserve(objects)
                 db.put(mp4,(dest/"reel.mp4").read_bytes(),"video/mp4")
                 if srt:
                     db.put(srt,(dest/"captions.srt").read_bytes(),"text/plain")
@@ -257,11 +276,51 @@ def process_reel(db, job, folder):
             db.update(job,status="failed",lease=None)
 
 
+def supervise(db, queue, job, cache):
+    table, primary = {
+        "render": ("render_jobs", "id"), "analysis": ("source_analyses", "job_id"),
+        "reel": ("reels", "reel_id"), "edit": ("edit_renders", "edit_id")
+    }[queue]
+    query = urlencode({primary: "eq."+job[primary], "lease": "eq."+job["lease"], "select": primary})
+    with tempfile.TemporaryFile(mode="w+") as payload:
+        json.dump(job, payload)
+        payload.seek(0)
+        child = subprocess.Popen([sys.executable, __file__, "--execute", queue, "--cache", str(cache)],
+                                 stdin=payload, start_new_session=True)
+        try:
+            while True:
+                try:
+                    child.wait(timeout=5)
+                    return
+                except subprocess.TimeoutExpired:
+                    if not db.request("GET", f"/rest/v1/{table}?"+query):
+                        return
+        finally:
+            # Include FFmpeg, source downloads and model subprocesses in cancellation.
+            if child.poll() is None:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--execute", choices=["render", "analysis", "reel", "edit"])
+    parser.add_argument("--cache", type=Path)
     args = parser.parse_args()
     db = Backend()
+    if args.execute:
+        job = json.load(sys.stdin)
+        if args.execute == "render":
+            process(db, job)
+        elif args.execute == "analysis":
+            process_analysis(db, job)
+        else:
+            process_reel(db, job, args.cache)
+        return
     with tempfile.TemporaryDirectory() as cache:
         run_worker(db, Path(cache), args.once)
 
@@ -269,23 +328,11 @@ def main():
 def run_worker(db, cache, once):
     while True:
         try:
-            rows = db.request("POST","/rest/v1/rpc/claim_render",{})
-            if rows:
-                process(db, rows[0])
-            else:
-                analysis = db.request("POST", "/rest/v1/rpc/claim_analysis", {})
-                if analysis:
-                    process_analysis(db, analysis[0])
-                else:
-                    reel = db.request("POST", "/rest/v1/rpc/claim_reel", {})
-                    if reel:
-                        process_reel(db, reel[0], cache)
-                        rows = reel
-                    else:
-                        edits=db.request("POST","/rest/v1/rpc/claim_edit",{})
-                        if edits:
-                            process_reel(db,edits[0],cache)
-                            rows=edits
+            for queue in ("render", "analysis", "reel", "edit"):
+                rows = db.request("POST", "/rest/v1/rpc/claim_"+queue, {})
+                if rows:
+                    supervise(db, queue, rows[0], cache)
+                    break
             if once:
                 return
             time.sleep(1 if rows else 8)

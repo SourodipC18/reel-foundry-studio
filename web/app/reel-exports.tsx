@@ -75,7 +75,9 @@ export default function ReelExports({
       <h4>Your Reels</h4>
       <p role="status">
         {ready} of {total} ready.
-        {analysis?.status === "failed"
+        {analysis?.status === "cancelled" || items.some((r) => r.status === "cancelled")
+          ? " Batch cancelled. Finished Reels are available below."
+          : analysis?.status === "failed"
           ? " Analysis failed. Submit the link again to retry."
           : analysis?.status !== "ready" && " Finding highlights…"}
         {total < requested && " This source yielded fewer distinct moments."}
@@ -178,7 +180,7 @@ export default function ReelExports({
                       ? "Render failed."
                       : reel.status === "rendering"
                         ? "Rendering " + reel.progress + "%"
-                        : "Queued"}
+                        : reel.status === "cancelled" ? "Cancelled" : "Queued"}
                   </p>
                   {reel.status === "rendering" && (
                     <progress

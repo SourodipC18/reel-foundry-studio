@@ -28,6 +28,7 @@ const stages: Record<string, string> = {
   ready: "Ready",
   unavailable: "Source unavailable",
   failed: "Render failed",
+  cancelled: "Batch cancelled",
 };
 
 function parseLink(value: string) {
@@ -70,6 +71,7 @@ export default function Studio({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [usage, setUsage] = useState<{starts:number;limit:number;reserved_bytes:number;limit_bytes:number} | null>(null);
   const [reels, setReels] = useState<Reel[]>([]);
   const [analyses, setAnalyses] = useState<Analysis[]>([]);
   const [version, refresh] = useState(0);
@@ -132,16 +134,17 @@ export default function Studio({
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
-      const { data, error } = await db!
+      const [{ data, error }, usageResult] = await Promise.all([db!
         .from("render_jobs")
         .select(columns)
         .order("created_at", { ascending: false })
-        .limit(50);
+        .limit(50), db!.rpc("studio_usage")]);
       if (!alive) return;
       if (error)
         setNotice("Could not load your jobs. The studio will try again.");
       else {
         setJobs(data || []);
+        if (!usageResult.error) setUsage(usageResult.data);
         const ready =
           data?.filter((job) => job.status === "ready").map((job) => job.id) ??
           [];
@@ -210,6 +213,19 @@ export default function Studio({
           ? error.message
           : "Request failed. Please try again.",
       );
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function controlBatch(job: Job, resume: boolean) {
+    if (!db || busy) return;
+    setBusy(true);
+    try {
+      const { error } = await db.rpc("control_batch", { p_job: job.id, p_resume: resume });
+      if (error) throw Error(error.message);
+      refresh((v) => v + 1);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not update the batch.");
     } finally {
       setBusy(false);
     }
@@ -353,11 +369,24 @@ export default function Studio({
             </form>
             {db && <ExportSettings key={user.id} db={db} userId={user.id} />}
           </div>
+          {usage && <details className="coverage">
+            <summary>Studio usage</summary>
+            <p>{usage.starts} of {usage.limit} worker starts used today. Resets at midnight UTC.</p>
+            <p>{Math.ceil(usage.reserved_bytes / 1048576)} of {usage.limit_bytes / 1048576} MiB used or reserved for media.</p>
+          </details>}
+          {usage && usage.starts >= usage.limit && <p role="status">Daily processing limit reached. Queued work resumes at midnight UTC.</p>}
           <h2 className="jobs-title">Your projects</h2>
           {jobs.length === 0 ? (
             <p>Submitted videos and finished exports appear here.</p>
           ) : (
-            jobs.map((job) => (
+            jobs.map((job) => {
+              const analysis = analyses.find((item) => item.job_id === job.id);
+              const batch = reels.filter((r) => r.job_id === job.id && r.position <= (job.reel_count ?? 0));
+              const cancelled = job.status === "cancelled" || analysis?.status === "cancelled" || batch.some((r) => r.status === "cancelled");
+              const active = ["queued","acquiring","rendering","saving"].includes(job.status) ||
+                (job.status === "ready" && ((!analysis || !["ready","failed","cancelled"].includes(analysis.status)) ||
+                batch.some((r) => ["queued","rendering"].includes(r.status))));
+              return (
               <article key={job.id}>
                 <div className="row">
                   <div>
@@ -392,6 +421,9 @@ export default function Studio({
                     </div>
                   )}
                 </div>
+                {job.reel_count && (cancelled || active) ? <button className="quiet" disabled={busy} onClick={() => void controlBatch(job,cancelled)}>
+                  {cancelled ? "Resume unfinished Reels" : "Cancel batch"}
+                </button> : null}
                 {job.detail && <p>{job.detail}</p>}
                 {["failed", "unavailable"].includes(job.status) && (
                   <button
@@ -459,7 +491,7 @@ export default function Studio({
                   </div>
                 )}
               </article>
-            ))
+            );})
           )}
           <details className="account">
             <summary>Account settings</summary>

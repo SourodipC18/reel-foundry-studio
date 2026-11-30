@@ -51,6 +51,8 @@ export default function ExportSettings({
     setMessage("");
     try {
       const key = userId + "/" + crypto.randomUUID() + "." + ext;
+      const reservation = await db.rpc("reserve_gameplay", {p_key: key});
+      if (reservation.error) throw Error(reservation.error.message);
       const upload = await db.storage
         .from("foundry-gameplay")
         .upload(key, file, {

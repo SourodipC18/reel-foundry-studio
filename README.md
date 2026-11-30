@@ -14,6 +14,12 @@ Add an authorized MP4 or WebM once under **Add a gameplay preset**. Selecting it
 
 A short or repetitive video may yield fewer distinct Reels. Submit the same link to retry failed work or increase the count. Completed exports and the full-source analysis are reused. Open **Source highlights** to review the ranked passages and scan coverage. No Vyro account is required. A link still needs a matching accessible video file.
 
+## Cancel and resume a batch
+
+Choose **Cancel batch** while the source, analysis, or Reels are processing. You can still play and download completed Reels. **Resume unfinished Reels** continues with the stored analysis checkpoint and existing exports. Individually requested editor exports run independently. After a worker interruption, a new worker can reclaim unfinished work when its three-minute lease expires. Each uninterrupted lease can publish only its own result. Three interrupted attempts mark the item for manual retry.
+
+**Studio usage** shows today's worker starts and private storage usage including pending uploads. The owner studio allows two simultaneous source requests and one rendering worker, accepts sources up to 120 minutes, and budgets 900 MiB for both media buckets together. Each UTC day allows 100 starts across source retrieval, analysis, Reel rendering and editor rendering. Pending work waits for the next UTC day when the allowance runs out. A gameplay upload may reserve up to 48 MiB for an hour. The worker runs speech recognition locally. The count limit controls processing work; the hosting plan determines charges for the always-on worker.
+
 ## Edit and export a Reel
 
 Choose **Edit** on a finished Reel. Seek in the original footage using the waveform or transcript. Under **Cut spoken footage**, trim either boundary or split, reorder, add, and remove sections. Under **Correct caption text**, select a word to change its spelling or timing. The editor also supports manual horizontal cropping, caption placement, gameplay presets, and audio levels. Drafts autosave to your owner workspace. Undo and redo are available during the editing session.
