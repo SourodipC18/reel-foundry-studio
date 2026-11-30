@@ -39,6 +39,7 @@ await db.exec(
   ),
 );
 await db.exec(await readFile(new URL("../supabase/migrations/20261130000100_reels.sql",import.meta.url),"utf8"));
+await db.exec(await readFile(new URL("../supabase/migrations/20261130000200_export_presets.sql",import.meta.url),"utf8"));
 const alice = "00000000-0000-0000-0000-000000000001",
   bob = "00000000-0000-0000-0000-000000000002";
 const query = async (sql, args = []) => (await db.query(sql, args)).rows;
@@ -168,6 +169,15 @@ assert.equal((await query("select name from storage.objects where name like 'ali
 await login(bob);
 assert.equal((await query("select reel_id from reels")).length,0);
 assert.equal((await query("select name from storage.objects")).length,0);
+await login(alice);
+await assert.rejects(()=>query("select generate_styled_reels($1,5,'bold','fit',$2)",["J7DzL2_Na80",bob]),/unavailable/);
+await query("select generate_styled_reels($1,5,'bold','auto',null)",["J7DzL2_Na80"]);
+assert.equal((await query("select candidate->'render_settings'->>'style' as style,status from reels where position=1"))[0].style,"bold");
+await db.exec("reset role");
+await query("update reels set status='ready' where position=1");
+await login(alice);
+await query("select generate_styled_reels($1,5,'bold','auto',null)",["J7DzL2_Na80"]);
+assert.equal((await query("select status from reels where position=1"))[0].status,"ready");
 await db.exec("reset role; delete from studio_members");
 await login(alice);
 assert.equal((await query("select id from render_jobs")).length, 0);

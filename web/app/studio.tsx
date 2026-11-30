@@ -4,6 +4,7 @@ import { createClient, type User } from "@supabase/supabase-js";
 
 import Highlights, { type Analysis } from "./highlights";
 
+import ExportSettings from "./export-settings";
 import ReelExports, { type Reel } from "./reel-exports";
 
 type Job = {
@@ -192,9 +193,12 @@ export default function Studio({
         if (error) throw error;
       } else {
         const id = parseLink(String(data.get("url")));
-        const { error } = await db.rpc("generate_reels", {
+        const { error } = await db.rpc("generate_styled_reels", {
           p_video_id: id,
           p_count: Number(data.get("count")),
+          p_style: data.get("style") || "clean",
+          p_frame: data.get("frame") || "auto",
+          p_game: data.get("game") || null,
         });
         if (error) throw Error(error.message);
         refresh((v) => v + 1);
@@ -325,7 +329,7 @@ export default function Studio({
               Paste a supported YouTube link. Your Reels will appear here as
               each one finishes.
             </p>
-            <form className="source-form" onSubmit={submit}>
+            <form id="render-form" className="source-form" onSubmit={submit}>
               <label>
                 YouTube link
                 <input
@@ -347,6 +351,7 @@ export default function Studio({
                 {busy ? "Submitting…" : "Generate Reels"}
               </button>
             </form>
+            {db && <ExportSettings key={user.id} db={db} userId={user.id} />}
           </div>
           <h2 className="jobs-title">Your projects</h2>
           {jobs.length === 0 ? (

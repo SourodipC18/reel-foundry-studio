@@ -200,8 +200,25 @@ def process_reel(db, job, folder):
                 partial.rename(source)
             with tempfile.TemporaryDirectory(dir=folder) as output:
                 dest = Path(output)
+                settings = job["candidate"].get("render_settings", {})
+                game = None
+                if settings.get("game_key"):
+                    game = dest/"gameplay"
+                    game.write_bytes(db.request("GET","/storage/v1/object/foundry-gameplay/"+settings["game_key"],raw=True))
+                    header = game.open("rb")
+                    with header:
+                        signature = header.read(12)
+                    if signature[4:8] != b"ftyp" and not signature.startswith(bytes.fromhex("1a45dfa3")):
+                        raise ValueError("Gameplay must be an MP4 or WebM.")
+                    game_info = inspect(game)
+                    if not any(stream["codec_type"]=="video" for stream in game_info["streams"]):
+                        raise ValueError("Gameplay must contain a video stream.")
+                    length = (job["candidate"]["end_ms"]-job["candidate"]["start_ms"])/1000
+                    if not settings.get("loop") and float(game_info["format"]["duration"])<length:
+                        game = None
+                video = next(stream for stream in manifest["source_probe"]["streams"] if stream["codec_type"]=="video")
                 captions = render_reel(source, dest, job["candidate"], job["words"],
-                                       manifest.get("attribution", "") + " | Reel with timed captions")
+                                       manifest.get("attribution", "") + " | Reel with timed captions",game,(video["width"],video["height"]))
                 info = inspect(dest/"reel.mp4")
                 duration = (job["candidate"]["end_ms"] - job["candidate"]["start_ms"]) / 1000
                 if abs(float(info["format"]["duration"])-duration) > .15:

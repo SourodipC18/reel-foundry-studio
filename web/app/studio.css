@@ -317,3 +317,8 @@ input:focus-visible {
 .coverage summary {
   cursor: pointer;
 }
+
+.settings-grid { display:grid; gap:12px; margin:16px 0; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); }
+.export-settings select { max-width:100%; }
+.gameplay-form { max-width:30rem; }
+.gameplay-form input[type=checkbox] { width:auto; }
