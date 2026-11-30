@@ -159,7 +159,7 @@ export default function Studio({
           const result = await db!
             .from("reels")
             .select(
-              "reel_id,job_id,position,status,candidate,export_key,subtitle_key",
+              "reel_id,job_id,position,status,progress,candidate,export_key,subtitle_key",
             )
             .in("job_id", ready)
             .order("position");
@@ -414,6 +414,7 @@ export default function Studio({
                   <div>
                     {job.reel_count && (
                       <ReelExports
+                        db={db!}
                         requested={job.reel_count}
                         items={reels.filter(
                           (r) =>

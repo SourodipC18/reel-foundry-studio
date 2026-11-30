@@ -14,6 +14,12 @@ Add an authorized MP4 or WebM once under **Add a gameplay preset**. Selecting it
 
 A short or repetitive video may yield fewer distinct Reels. Submit the same link to retry failed work or increase the count. Completed exports and the full-source analysis are reused. Open **Source highlights** to review the ranked passages and scan coverage. No Vyro account is required. A link still needs a matching accessible video file.
 
+## Edit and export a Reel
+
+Choose **Edit** on a finished Reel. Seek in the original footage using the waveform or transcript. Under **Cut spoken footage**, trim either boundary or split, reorder, add, and remove sections. Under **Correct caption text**, select a word to change its spelling or timing. The editor also supports manual horizontal cropping, caption placement, gameplay presets, and audio levels. Drafts autosave to your owner workspace. Undo and redo are available during the editing session.
+
+Choose **Render preview & export** to render the saved version. Its preview and download use the same private MP4. Previous renders and the generated original remain available. On the results screen, select **Download all as ZIP**, or select individual Reels and download a smaller ZIP. Batch ZIPs contain the generated MP4s and available SRTs. Edited versions have individual downloads in the editor.
+
 ## Production verification
 
 On November 29, 2026, a signed-in Chromium session submitted an unseen YouTube URL for Professor Gilbert Strang's *Elimination with Matrices*. The worker obtained the 108,128,339-byte source from the MIT OpenCourseWare catalog, measured 47 minutes 41 seconds of footage, and stored the source in seven private objects. The job completed in 74.3 seconds on its first attempt while the browser was closed.

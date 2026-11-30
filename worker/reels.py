@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import time
 
 
 def timestamp(ms):
@@ -33,7 +34,10 @@ def caption_groups(words, start, end):
 
 
 def subtitles(words, start, end):
-    cues = caption_groups(words, start, end)
+    return srt_from_groups(caption_groups(words, start, end))
+
+
+def srt_from_groups(cues):
     blocks = []
     for index, cue in enumerate(cues):
         stop = cue[-1][1]
@@ -62,7 +66,7 @@ def ass_time(ms):
     return timestamp(ms).replace(",",".")[:-1]
 
 
-def bold_captions(words,start,end):
+def bold_captions(words,start,end,caption_y=None):
     lines = []
     for cue in caption_groups(words,start,end):
         # Split on real word edges, including gaps. Only the spoken word lights up.
@@ -73,10 +77,11 @@ def bold_captions(words,start,end):
             tokens = [r"{\1c&H5EEFFF&}"+text+r"{\1c&HFFFFFF&}" if a<=begin<b else text
                       for a,b,text in cue]
             lines.append(f"Dialogue: 0,{ass_time(begin)},{ass_time(finish)},Bold,,0,0,0,,{' '.join(tokens)}")
-    return ASS_HEADER+"\n".join(lines)+"\n"
+    header = ASS_HEADER if caption_y is None else ASS_HEADER.replace(",310,1",f",{round(1920*(1-caption_y/100))},1")
+    return header+"\n".join(lines)+"\n"
 
 
-def render_reel(source, folder, candidate, words, credit, game=None, dimensions=None):
+def render_reel(source, folder, candidate, words, credit, game=None, dimensions=None, report=None):
     from framing import portrait_view
 
     start, end = candidate["start_ms"], candidate["end_ms"]
@@ -86,18 +91,25 @@ def render_reel(source, folder, candidate, words, credit, game=None, dimensions=
     overlay = ""
     if srt:
         if settings.get("style")=="bold":
-            (folder/"captions.ass").write_text(bold_captions(words,start,end),encoding="utf-8")
+            (folder/"captions.ass").write_text(bold_captions(words,start,end,settings.get("caption_y")),encoding="utf-8")
             overlay = ",ass=captions.ass"
         else:
             overlay = (",subtitles=captions.srt:original_size=1080x1920:force_style='"
-                       "FontName=DejaVu Sans,FontSize=10,Bold=1,Outline=1,Shadow=0,MarginL=12,MarginR=12,MarginV=46'")
+                       f"FontName=DejaVu Sans,FontSize=10,Bold=1,Outline=1,Shadow=0,MarginL=12,MarginR=12,MarginV={round(288*(1-settings.get('caption_y',84)/100))}'")
     height = 960 if game else 1920
     vf = portrait_view(source,start,end,dimensions or (16,9),height,settings.get("frame","fit"))
+    if settings.get("frame")=="crop":
+        ratio=1080/height
+        pivot=float(settings.get("crop",.5))
+        vf=(f"crop=w='trunc(min(iw,ih*{ratio})/2)*2':h='trunc(min(ih,iw/{ratio})/2)*2':"
+            f"x='(iw-ow)*{pivot}':y='(ih-oh)/2',scale=1080:{height},setsar=1")
     command = [os.getenv("FFMPEG","ffmpeg"), "-nostdin","-v","error","-y","-ss",str(start/1000),
                "-threads","1","-i",str(Path(source).resolve())]
     if game:
         if settings.get("loop"):
             command += ["-stream_loop","-1"]
+        if settings.get("game_offset_ms"):
+            command += ["-ss",str(settings["game_offset_ms"]/1000)]
         command += ["-protocol_whitelist","file,pipe","-format_whitelist","mov,matroska,webm","-threads","1","-i",str(game)]
         bottom = "scale=1080:960:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:960:(ow-iw)/2:(oh-ih)/2,setsar=1"
         command += ["-filter_complex_threads","1","-filter_complex",
@@ -105,8 +117,42 @@ def render_reel(source, folder, candidate, words, credit, game=None, dimensions=
                     "-map","[out]"]
     else:
         command += ["-map","0:V:0","-filter_threads","1","-vf",vf+",fps=30"+overlay]
-    command += ["-t",str((end-start)/1000),"-map","0:a:0","-c:v","libx264","-threads","2","-preset","veryfast","-crf","23",
+    volume = float(settings.get("volume",1))
+    game_volume = float(settings.get("game_volume",0))
+    if game and game_volume and settings.get("game_has_audio"):
+        graph = command.index("-filter_complex")+1
+        command[graph]+=f";[0:a:0]volume={volume}[voice];[1:a:0]volume={game_volume}[ga];[voice][ga]amix=inputs=2:duration=first:normalize=0[a]"
+        command+=["-map","[a]"]
+    else:
+        command+=["-map","0:a:0","-af",f"volume={volume}"]
+    command += ["-t",str((end-start)/1000),"-c:v","libx264","-threads","2","-preset","veryfast","-crf","23",
                 "-maxrate","3600k","-bufsize","7200k","-pix_fmt","yuv420p","-c:a","aac","-b:a","128k",
                 "-movflags","+faststart","-metadata","comment="+credit,"reel.mp4"]
-    subprocess.run(command,cwd=folder,check=True,timeout=600)
+    if report is None:
+        subprocess.run(command,cwd=folder,check=True,timeout=600)
+    else:
+        progress_file = folder/"encode.progress"
+        command[1:1] = ["-progress",str(progress_file.resolve()),"-stats_period","2"]
+        deadline = time.monotonic()+600
+        with subprocess.Popen(command,cwd=folder) as encoder:
+            try:
+                while encoder.poll() is None:
+                    try:
+                        encoder.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        if time.monotonic()>=deadline:
+                            raise TimeoutError("Reel encode exceeded its time limit.")
+                        if progress_file.exists():
+                            for line in reversed(progress_file.read_text().splitlines()):
+                                if line.startswith("out_time_us="):
+                                    value=line.partition("=")[2]
+                                    if value.isdigit():
+                                        report(min(end-start,int(value)//1000))
+                                    break
+                if encoder.returncode:
+                    raise subprocess.CalledProcessError(encoder.returncode,command)
+            finally:
+                if encoder.poll() is None:
+                    encoder.kill()
+
     return bool(srt)

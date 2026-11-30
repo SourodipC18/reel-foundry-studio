@@ -1,3 +1,7 @@
+import { useState } from "react";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import Editor from "./editor";
+import { downloadBatch } from "./editor-media";
 import type { Analysis } from "./highlights";
 
 export type Reel = {
@@ -5,6 +9,7 @@ export type Reel = {
   job_id: string;
   position: number;
   status: string;
+  progress: number;
   candidate: {
     title: string;
     reason: string;
@@ -16,6 +21,7 @@ export type Reel = {
 };
 
 type Props = {
+  db: SupabaseClient;
   requested: number;
   items: Reel[];
   analysis?: Analysis;
@@ -29,6 +35,7 @@ type Props = {
 };
 
 export default function ReelExports({
+  db,
   requested,
   items,
   analysis,
@@ -36,6 +43,28 @@ export default function ReelExports({
   player,
   openFile,
 }: Props) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [packing, setPacking] = useState(false);
+  const [zipMessage, setZipMessage] = useState("");
+  const zip = async (onlySelected: boolean) => {
+    setPacking(true);
+    const batch = items.filter(
+      (r) =>
+        r.status === "ready" && (!onlySelected || selected.includes(r.reel_id)),
+    );
+    setZipMessage("Opening private exports…");
+    try {
+      await downloadBatch(db, videoId, batch, (n) =>
+        setZipMessage("Packing " + n + " of " + batch.length),
+      );
+      setZipMessage("ZIP ready.");
+    } catch (e) {
+      setZipMessage(e instanceof Error ? e.message : "ZIP download failed.");
+    } finally {
+      setPacking(false);
+    }
+  };
   const total =
     analysis?.status === "ready"
       ? Math.min(requested, analysis.candidates?.length ?? 0)
@@ -51,6 +80,25 @@ export default function ReelExports({
           : analysis?.status !== "ready" && " Finding highlights…"}
         {total < requested && " This source yielded fewer distinct moments."}
       </p>
+      {!!ready && (
+        <div className="actions">
+          <button
+            className="quiet"
+            disabled={packing}
+            onClick={() => void zip(false)}
+          >
+            Download all as ZIP
+          </button>
+          <button
+            className="quiet"
+            disabled={packing || !selected.length}
+            onClick={() => void zip(true)}
+          >
+            Download selected ZIP
+          </button>
+          {zipMessage && <span role="status">{zipMessage}</span>}
+        </div>
+      )}
       <ol>
         {items.map((reel) => {
           const name = videoId + "-" + reel.position;
@@ -63,10 +111,34 @@ export default function ReelExports({
                 {Math.round(
                   (reel.candidate.end_ms - reel.candidate.start_ms) / 1000,
                 )}{" "}
-                sec · {reel.candidate.reason}
+                sec · Source {(reel.candidate.start_ms / 1000).toFixed(2)}–
+                {(reel.candidate.end_ms / 1000).toFixed(2)}s ·{" "}
+                {reel.candidate.reason}
               </p>
               {reel.status === "ready" ? (
                 <div className="actions">
+                  <label>
+                    <input
+                      type="checkbox"
+                      aria-label={"Select Reel " + reel.position}
+                      checked={selected.includes(reel.reel_id)}
+                      onChange={(e) =>
+                        setSelected((list) =>
+                          e.target.checked
+                            ? [...list, reel.reel_id]
+                            : list.filter((id) => id !== reel.reel_id),
+                        )
+                      }
+                    />{" "}
+                    Select
+                  </label>
+                  <button
+                    className="quiet"
+                    disabled={editing !== null && editing !== reel.reel_id}
+                    onClick={() => setEditing(reel.reel_id)}
+                  >
+                    Edit
+                  </button>
                   <button
                     onClick={() => void openFile(reel.reel_id, reel.export_key)}
                   >
@@ -100,13 +172,38 @@ export default function ReelExports({
                   )}
                 </div>
               ) : (
-                <p>
-                  {reel.status === "failed"
-                    ? "Render failed. Submit the same link to retry."
-                    : reel.status === "rendering"
-                      ? "Rendering…"
-                      : "Queued"}
-                </p>
+                <div>
+                  <p>
+                    {reel.status === "failed"
+                      ? "Render failed."
+                      : reel.status === "rendering"
+                        ? "Rendering " + reel.progress + "%"
+                        : "Queued"}
+                  </p>
+                  {reel.status === "rendering" && (
+                    <progress
+                      aria-label={"Reel " + reel.position + " render progress"}
+                      value={reel.progress}
+                      max={100}
+                    />
+                  )}
+                  {reel.status === "failed" && (
+                    <button
+                      className="quiet"
+                      onClick={async () => {
+                        const r = await db.rpc("retry_reel", {
+                          p_reel: reel.reel_id,
+                        });
+                        if (r.error) setZipMessage(r.error.message);
+                      }}
+                    >
+                      Retry Reel
+                    </button>
+                  )}
+                </div>
+              )}
+              {editing === reel.reel_id && (
+                <Editor db={db} reel={reel} onClose={() => setEditing(null)} />
               )}
               {player?.id === reel.reel_id && (
                 <video controls playsInline autoPlay src={player.url} />

@@ -41,6 +41,8 @@ class Backend:
         table, identifier = ("source_analyses", "job_id") if "job_id" in job else ("render_jobs", "id")
         if "reel_id" in job:
             table, identifier = "reels", "reel_id"
+        if "edit_id" in job:
+            table, identifier = "edit_renders", "edit_id"
         query = urlencode({identifier: "eq."+job[identifier], "lease": "eq."+job["lease"], "select": identifier})
         now = dt.datetime.now(dt.timezone.utc)
         fields["updated_at"] = now.isoformat()
@@ -200,27 +202,47 @@ def process_reel(db, job, folder):
                 partial.rename(source)
             with tempfile.TemporaryDirectory(dir=folder) as output:
                 dest = Path(output)
-                settings = job["candidate"].get("render_settings", {})
+                doc = job.get("document")
+                if "edit_id" in job:
+                    from edit_render import waveform, render_edit
+                    if job["needs_wave"]:
+                        db.request("POST","/rest/v1/editor_waves",{"job_id":job["job_id"],"peaks":waveform(source)},
+                                   extra={"Prefer":"resolution=ignore-duplicates"})
+                    if doc is None:
+                        db.update(job,status="ready",lease=None)
+                        return
+                settings = doc or job["candidate"].get("render_settings", {})
+                duration = (sum(b-a for a,b in doc["sections"]) if doc else job["candidate"]["end_ms"]-job["candidate"]["start_ms"])/1000
                 game = None
                 if settings.get("game_key"):
                     game = dest/"gameplay"
                     game.write_bytes(db.request("GET","/storage/v1/object/foundry-gameplay/"+settings["game_key"],raw=True))
-                    header = game.open("rb")
-                    with header:
+                    with game.open("rb") as header:
                         signature = header.read(12)
                     if signature[4:8] != b"ftyp" and not signature.startswith(bytes.fromhex("1a45dfa3")):
                         raise ValueError("Gameplay must be an MP4 or WebM.")
                     game_info = inspect(game)
                     if not any(stream["codec_type"]=="video" for stream in game_info["streams"]):
                         raise ValueError("Gameplay must contain a video stream.")
-                    length = (job["candidate"]["end_ms"]-job["candidate"]["start_ms"])/1000
-                    if not settings.get("loop") and float(game_info["format"]["duration"])<length:
+                    settings["game_has_audio"]=any(s["codec_type"]=="audio" for s in game_info["streams"])
+                    if not settings.get("loop") and float(game_info["format"]["duration"])<duration:
                         game = None
                 video = next(stream for stream in manifest["source_probe"]["streams"] if stream["codec_type"]=="video")
-                captions = render_reel(source, dest, job["candidate"], job["words"],
-                                       manifest.get("attribution", "") + " | Reel with timed captions",game,(video["width"],video["height"]))
+                dimensions = (video["width"],video["height"])
+                credit = manifest.get("attribution", "") + " | Reel with timed captions"
+                previous_progress = 0
+                def report(ms):
+                    nonlocal previous_progress
+                    progress = min(95, round(95*ms/(duration*1000)))
+                    if progress >= previous_progress+3:
+                        check()
+                        db.update(job,progress=progress)
+                        previous_progress=progress
+                if doc:
+                    captions=render_edit(source,dest,doc,job["words"],credit,game,dimensions,report)
+                else:
+                    captions=render_reel(source,dest,job["candidate"],job["words"],credit,game,dimensions,report)
                 info = inspect(dest/"reel.mp4")
-                duration = (job["candidate"]["end_ms"] - job["candidate"]["start_ms"]) / 1000
                 if abs(float(info["format"]["duration"])-duration) > .15:
                     raise ValueError("Reel duration does not match the selected passage.")
                 check()
@@ -259,6 +281,11 @@ def run_worker(db, cache, once):
                     if reel:
                         process_reel(db, reel[0], cache)
                         rows = reel
+                    else:
+                        edits=db.request("POST","/rest/v1/rpc/claim_edit",{})
+                        if edits:
+                            process_reel(db,edits[0],cache)
+                            rows=edits
             if once:
                 return
             time.sleep(1 if rows else 8)
