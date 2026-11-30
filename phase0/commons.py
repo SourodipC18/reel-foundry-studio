@@ -4,7 +4,7 @@ import json
 import math
 import re
 import unicodedata
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 API = "https://commons.wikimedia.org/w/api.php"
@@ -43,7 +43,25 @@ class Field(HTMLParser):
 
 
 def title_key(value):
-    return "".join(c for c in unicodedata.normalize("NFKC", value).casefold() if c.isalnum())
+    value = unicodedata.normalize("NFKC", value).casefold()
+    # Commons filenames cannot preserve slashes. Some omit the publisher's platform list.
+    value = re.sub(r"(?<!\w)pc/mac/linux(?!\w)|\[gnu/linux\]", "", value)
+    value = re.sub(r"\b(\d+)\s*(?:/| of )\s*(\d+)\b", r"\1 of \2", value)
+    return "".join(c for c in value if c.isalnum())
+
+
+def full_video_credit(link, key):
+    """Accept full watch links across YouTube hosts; time offsets identify excerpts."""
+    parts = urlsplit(link)
+    query = parse_qs(parts.query, keep_blank_values=True)
+    if parts.scheme not in {"http", "https"} or parts.netloc != parts.hostname or parts.fragment:
+        return False
+    if set(query) - {"v", "si", "feature"}:
+        return False
+    if parts.hostname == "youtu.be":
+        return parts.path == "/" + key and "v" not in query
+    return (parts.hostname in {"youtube.com", "www.youtube.com", "m.youtube.com"}
+            and parts.path == "/watch" and query.get("v") == [key])
 
 
 def candidate(page, key, title):
@@ -59,9 +77,8 @@ def candidate(page, key, title):
     if fields.get("Restrictions") or not LICENSE.fullmatch(license):
         return None
     credit = Field(fields.get("Credit", ""))
-    watch = "https://www.youtube.com/watch?v=" + key
-    sources = {u for u in credit.links if urlsplit(u).hostname in {"youtube.com", "www.youtube.com", "youtu.be"}}
-    if sources != {watch}:
+    sources = {u for u in credit.links if urlsplit(u).hostname in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}}
+    if not sources or not all(full_video_credit(link, key) for link in sources):
         return None
     author = Field(fields.get("Attribution") or fields.get("Artist", "")).plain()
     media = urlsplit(info.get("url", ""))
@@ -80,9 +97,9 @@ def candidate(page, key, title):
                 archive_bytes=info["size"], archive_duration_seconds=duration)
 
 
-def discover(key, title):
+def search_files(search):
     params = dict(action="query", format="json", formatversion=2, generator="search",
-                  gsrsearch="haswbstatement:P1651=" + key, gsrnamespace=6, gsrlimit=8,
+                  gsrsearch=search, gsrnamespace=6, gsrlimit=8,
                   prop="imageinfo|categories", cllimit=500, iiprop="url|size|mime|sha1|extmetadata",
                   iiextmetadatafilter="Artist|Credit|Attribution|LicenseUrl|Restrictions")
     with open_url(API + "?" + urlencode(params)) as response:
@@ -94,5 +111,17 @@ def discover(key, title):
         raise ValueError("Public catalog lookup failed.")
     if "continue" in result:
         return None
-    matches = [m for p in result.get("query", {}).get("pages", []) if (m := candidate(p, key, title))]
-    return matches[0] if len(matches) == 1 else None
+    return result.get("query", {}).get("pages", [])
+
+
+def discover(key, title):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", key):
+        return None
+    for search in ("haswbstatement:P1651=" + key, f'filetype:video insource:"{key}"'):
+        pages = search_files(search)
+        if pages is None:
+            return None
+        matches = [match for page in pages if (match := candidate(page, key, title))]
+        if matches:
+            return matches[0] if len(matches) == 1 else None
+    return None

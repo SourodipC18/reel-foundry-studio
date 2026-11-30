@@ -13,5 +13,5 @@ export default function OwnerPage() {
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     process.env.SUPABASE_ANON_KEY;
-  return <Studio origin={origin || ""} publicKey={key || ""} />;
+  return <Studio origin={origin || ""} publicKey={key || ""} managedEnabled={Boolean(process.env.VIZARD_API_KEY && Number(process.env.VIZARD_DAILY_MINUTES) > 0)} />;
 }

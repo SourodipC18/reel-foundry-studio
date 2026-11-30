@@ -14,6 +14,14 @@ Add an authorized MP4 or WebM once under **Add a gameplay preset**. Selecting it
 
 A short or repetitive video may yield fewer distinct Reels. Submit the same link to retry failed work or increase the count. Completed exports and the full-source analysis are reused. Open **Source highlights** to review the ranked passages and scan coverage. No Vyro account is required. A link still needs a matching accessible video file.
 
+## Cross-creator links and optional Vizard processing
+
+The free route accepts YouTube links across creators and needs no YouTube API key. It checks connected original-footage catalogs, then searches reviewed Commons records by structured YouTube ID and source credit. Publisher attribution, matching video identity, file integrity and license checks apply. The independent ranker considers complete speech and visual sequences, including a motion burst followed by a quiet reaction. Scores estimate editorial appeal. The studio does not measure future views.
+
+An optional managed route accepts YouTube watch links for Vizard. Set the server-only `VIZARD_API_KEY` and a positive integer `VIZARD_DAILY_MINUTES` on both the web service and renderer. The owner can then select **Use Vizard minutes** when generating a batch. The studio tries the free route first. A managed submission requires a verified public duration of 1–120 minutes and room in the daily budget for the rounded-up source minutes. Submitting the same project again reuses its reservation. An uncertain submission requires checking the Vizard project list before reconciling its receipt. No new charge is attempted automatically.
+
+Vizard's API requires a paid account. It processes accepted work in the background. Opening a managed batch retrieves fresh provider MP4 links and its editor link, when available. The managed route returns up to the requested count of distinct 15–60 second clips in provider-score order and uses the provider editor. The native timeline, gameplay presets, private file storage and ZIP downloads apply to independently generated batches. [Vizard API pricing](https://docs.vizard.ai/docs/pricing) · [Output fields](https://docs.vizard.ai/docs/retrieve-video-clips)
+
 ## Cancel and resume a batch
 
 Choose **Cancel batch** while the source, analysis, or Reels are processing. You can still play and download completed Reels. **Resume unfinished Reels** continues with the stored analysis checkpoint and existing exports. Individually requested editor exports run independently. After a worker interruption, a new worker can reclaim unfinished work when its three-minute lease expires. Each uninterrupted lease can publish only its own result. Three interrupted attempts mark the item for manual retry.

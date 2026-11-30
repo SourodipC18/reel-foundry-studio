@@ -4,10 +4,12 @@ import { createClient, type User } from "@supabase/supabase-js";
 
 import Highlights, { type Analysis } from "./highlights";
 
+import ManagedResults from "./managed-results";
 import ExportSettings from "./export-settings";
 import ReelExports, { type Reel } from "./reel-exports";
 
 type Job = {
+  managed_batches: {project_id:string|null; detail:string|null} | null;
   reel_count: number | null;
   id: string;
   video_id: string;
@@ -19,7 +21,7 @@ type Job = {
   export_key: string | null;
 };
 const columns =
-  "id,video_id,status,title,creator,detail,created_at,export_key,reel_count";
+  "id,video_id,status,title,creator,detail,created_at,export_key,reel_count,managed_batches(project_id,detail)";
 const stages: Record<string, string> = {
   queued: "Queued",
   acquiring: "Finding full source",
@@ -58,9 +60,11 @@ function parseLink(value: string) {
 export default function Studio({
   origin,
   publicKey,
+  managedEnabled = false,
 }: {
   origin: string;
   publicKey: string;
+  managedEnabled?: boolean;
 }) {
   const db = useMemo(
     () => (origin && publicKey ? createClient(origin, publicKey) : null),
@@ -143,7 +147,8 @@ export default function Studio({
       if (error)
         setNotice("Could not load your jobs. The studio will try again.");
       else {
-        setJobs(data || []);
+        setJobs((data || []).map((job) => ({...job, managed_batches: Array.isArray(job.managed_batches)
+          ? job.managed_batches[0] ?? null : job.managed_batches})));
         if (!usageResult.error) setUsage(usageResult.data);
         const ready =
           data?.filter((job) => job.status === "ready").map((job) => job.id) ??
@@ -196,7 +201,8 @@ export default function Studio({
         if (error) throw error;
       } else {
         const id = parseLink(String(data.get("url")));
-        const { error } = await db.rpc("generate_styled_reels", {
+        const { error } = await db.rpc("generate_with_fallback", {
+          p_allow: managedEnabled && data.get("fallback") === "on",
           p_video_id: id,
           p_count: Number(data.get("count")),
           p_style: data.get("style") || "clean",
@@ -363,6 +369,7 @@ export default function Studio({
                   ))}
                 </select>
               </label>
+              {managedEnabled && <label><input type="checkbox" name="fallback"/> Use Vizard minutes if the free source search finds no footage. Managed clips use Vizard’s editor.</label>}
               <button disabled={busy}>
                 {busy ? "Submitting…" : "Generate Reels"}
               </button>
@@ -391,7 +398,7 @@ export default function Studio({
                 <div className="row">
                   <div>
                     <span className="status">
-                      {stages[job.status] || job.status}
+                      {job.managed_batches ? "Managed batch" : stages[job.status] || job.status}
                     </span>
                     <h3>{job.title || job.video_id}</h3>
                     <p>
@@ -424,8 +431,11 @@ export default function Studio({
                 {job.reel_count && (cancelled || active) ? <button className="quiet" disabled={busy} onClick={() => void controlBatch(job,cancelled)}>
                   {cancelled ? "Resume unfinished Reels" : "Cancel batch"}
                 </button> : null}
-                {job.detail && <p>{job.detail}</p>}
-                {["failed", "unavailable"].includes(job.status) && (
+                {job.managed_batches ? (job.managed_batches.project_id ?
+                  <ManagedResults db={db!} job={job.id} count={job.reel_count ?? 8}/> :
+                  <p role="status">{job.managed_batches.detail || "Waiting for a Vizard receipt. Check the provider workspace if this persists."}</p>)
+                  : job.detail && <p>{job.detail}</p>}
+                {!job.managed_batches && ["failed", "unavailable"].includes(job.status) && (
                   <button
                     className="quiet"
                     onClick={async () => {

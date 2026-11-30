@@ -51,6 +51,30 @@ def title_for(text, visual):
     return (short + ("…" if len(token) > 9 else "")) or "Spoken highlight"
 
 
+def action_reactions(words, visual, threshold):
+    """Pair a sustained motion burst with a spoken reaction immediately after it."""
+    movement = [p[0] for p in visual if p[1] >= threshold and p[2] < .55]
+    pairs = []
+    for i, (start, _, _) in enumerate(words):
+        phrase = " ".join(w[2] for w in words[i:i+5])
+        match = REACTION.match(phrase)
+        if not match:
+            continue
+        last = i + len(match.group().split()) - 1
+        if words[last][1] - start > 4000:
+            continue
+        near = movement[bisect_left(movement, start-4000):bisect_left(movement, start+1)]
+        if len(near) >= 2 and any(b-a <= 800 for a,b in zip(near, near[1:])):
+            # Keep the rest of the short reaction sentence when the transcript provides it.
+            end = words[last][1]
+            for j in range(last+1, len(words)):
+                if words[j-1][2].endswith((".", "!", "?")) or words[j][0]-end > 650 or words[j][1]-start > 6000:
+                    break
+                end = words[j][1]
+            pairs.append((near[0], end))
+    return pairs
+
+
 def rank(duration, words, audio, visual, *, wider=False):
     minimum, maximum = (8_000, 90_000) if wider else (15_000, 60_000)
     lengths = (10_000, 24_000, 41_000, 65_000, 84_000) if wider else (21_000, 31_000, 45_000, 54_000)
@@ -75,10 +99,20 @@ def rank(duration, words, audio, visual, *, wider=False):
     # Round proposals to a one-second bucket before evaluating their natural boundaries.
     proposals = {(anchor // 1000 * 1000, length)
                  for anchor in points for length in lengths}
-    candidates = {}
-    for anchor, length in sorted(proposals):
+    arcs = action_reactions(words, visual, max(12, background*3, background+4))
+    arc_ends = sorted(arcs, key=lambda a: a[1])
+    windows = set()
+    for motion, reaction_end in arcs:
+        # Keep a lead-in and let the reaction finish even when the words are quiet.
+        end = min(duration, reaction_end + 300)
+        start = max(0, min(motion - 5000, end - minimum))
+        if end - start <= maximum:
+            windows.add((start, end))
+    for anchor, length in proposals:
         start = min(max(0, anchor-length*2//3), max(0, duration-length))
-        end = min(duration, start + length)
+        windows.add((start, min(duration, start+length)))
+    candidates = {}
+    for start, end in sorted(windows):
         start = choose_near(opening_edges, start, 3200, 0, end-minimum)
         end = choose_near(closing_edges, end, 3600, start+minimum, min(duration, start+maximum))
         if not minimum <= end-start <= maximum or (start, end) in candidates:
@@ -122,10 +156,18 @@ def rank(duration, words, audio, visual, *, wider=False):
                  + min(4, audio_peaks) + min(3, voice_changes) - 8*unfinished)
         if len(spoken) < 12:
             score = 16*starts_clean + 24*visual_strength + 18*visual_arc + min(9, audio_peaks)
+        # A burst before the reaction, a visible lead-in, and little dead time after it.
+        near_end = bisect_left(arc_ends, end - 5000, key=lambda a: a[1])
+        sequence = any(start + 800 <= motion and finish <= end
+                       for motion, finish in arc_ends[near_end:bisect_left(arc_ends, end+1, key=lambda a:a[1])])
+        if sequence:
+            score += 26 if first_motion - start <= 12000 else 8
         if score < 35:
             continue
         reasons = []
-        if opening_question and (conclusion or closes_sentence):
+        if sequence:
+            reasons.append("keeps the lead-in, a burst of movement, and the spoken reaction together")
+        elif opening_question and (conclusion or closes_sentence):
             reasons.append("opens with a question and ends on a complete spoken thought")
         elif conclusion:
             reasons.append("the explanation leads into a conclusion")

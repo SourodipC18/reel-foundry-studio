@@ -112,7 +112,9 @@ def process_render(db, job, check):
             receipt = json.loads((folder/"acquisition.json").read_text())
             meta = {"title":receipt.get("title"), "creator":receipt.get("creator")}
             if result.returncode == 2:
-                db.update(job, **meta, status="unavailable", detail="No matching licensed public video or approved catalog source was found.", lease=None)
+                from managed import submit_if_enabled
+                detail = submit_if_enabled(db, job)
+                db.update(job, **meta, status="unavailable", detail=detail, lease=None)
                 return
             if result.returncode:
                 raise ValueError("Source acquisition failed. Verify the publisher is available, then retry.")

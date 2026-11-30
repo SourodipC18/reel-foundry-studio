@@ -42,6 +42,15 @@ class CommonsImportTests(unittest.TestCase):
         self.file["url"] = "https://example.org/wikipedia/commons/1/12/recording.webm"
         self.assertIsNone(candidate(self.page, self.key, self.title))
 
+    def test_publisher_platform_labels_and_alternate_full_links(self):
+        self.page["title"] = "File:Deadcore Basics 2 of 3.webm"
+        self.fields["Credit"]["value"] = '<a href="https://youtu.be/abcdefghijk?si=abc">source</a>'
+        title = "Deadcore - PC/MAC/LINUX - Basics 2/3"
+        self.assertIsNotNone(candidate(self.page, self.key, title))
+        self.assertIsNone(candidate(self.page, self.key, title+" extended edition"))
+        self.fields["Credit"]["value"] += '<a href="https://youtu.be/01234567890">second</a>'
+        self.assertIsNone(candidate(self.page, self.key, title))
+
     def test_wrong_checksum_never_promotes_media(self):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaisesRegex(ValueError, "checksum"):
