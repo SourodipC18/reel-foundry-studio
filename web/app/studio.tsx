@@ -34,27 +34,44 @@ const stages: Record<string, string> = {
 };
 
 function parseLink(value: string) {
-  const url = new URL(value.trim());
-  const valueList = url.searchParams.getAll("v");
+  const message = "Paste a YouTube video link, such as https://youtu.be/VIDEO_ID.";
+  const input = value.trim();
+  let url: URL;
+  try {
+    url = new URL(/^https?:\/\//i.test(input) ? input : "https://" + input);
+  } catch {
+    throw Error(message);
+  }
   let id = "";
   if (url.hostname === "youtu.be") id = url.pathname.slice(1);
-  if (
-    ["youtube.com", "www.youtube.com", "m.youtube.com"].includes(
-      url.hostname,
-    ) &&
-    url.pathname === "/watch" &&
-    valueList.length === 1
-  )
-    id = valueList[0];
-  if (
-    !["https:", "http:"].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    url.port ||
-    !/^[\w-]{11}$/.test(id)
-  )
-    throw Error("Enter a YouTube watch link or a youtu.be link.");
+  if (["youtube.com", "www.youtube.com", "m.youtube.com"].includes(url.hostname)) {
+    if (url.pathname === "/watch" && url.searchParams.getAll("v").length === 1)
+      id = url.searchParams.get("v") || "";
+    else id = /^\/(?:shorts|live)\/([\w-]{11})\/?$/.exec(url.pathname)?.[1] || "";
+  }
+  if (url.username || url.password || url.port || !/^[\w-]{11}$/.test(id))
+    throw Error(message);
   return id;
+}
+
+function generationStatus(job: Job, analysis: Analysis | undefined, reels: Reel[]) {
+  if (job.managed_batches) return job.managed_batches.detail || "Your managed batch is available in this project.";
+  if (job.status === "unavailable") return job.detail || "No matching footage was found for this link.";
+  if (job.status === "failed") return job.detail || "Source processing failed. You can retry from the project.";
+  if (job.status !== "ready") return stages[job.status] || job.status;
+  if (analysis?.status === "failed" || analysis?.status === "cancelled")
+    return analysis.detail || ("Highlight analysis " + analysis.status + ".");
+  if (analysis?.status !== "ready")
+    return "Finding highlights" + (analysis?.progress ? " · " + analysis.progress + "%" : "…");
+  const count = job.reel_count ?? 0;
+  const total = Math.min(count, analysis.candidates?.length ?? 0);
+  const batch = reels.filter(r => r.job_id === job.id && r.position <= count);
+  const ready = batch.filter(r => r.status === "ready").length;
+  if (!total) return "The scan finished without finding a distinct highlight. Open the project to review the source.";
+  if (ready === total) return ready + (ready === 1 ? " Reel is" : " Reels are") + " ready to play and download.";
+  if (batch.some(r => r.status === "cancelled")) return "Batch cancelled. " + ready + " of " + total + " Reels ready.";
+  if (batch.some(r => r.status === "failed")) return ready + " of " + total + " ready. Open the project to retry failed Reels.";
+  return "Rendering Reels · " + ready + " of " + total + " ready.";
 }
 
 export default function Studio({
@@ -73,6 +90,10 @@ export default function Studio({
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(Boolean(db));
   const [notice, setNotice] = useState("");
+  const [submission, setSubmission] = useState<{id: string} | null>(null);
+  const [observed, setObserved] = useState<typeof submission>(null);
+  const [statusError, setStatusError] = useState("");
+  const [generateError, setGenerateError] = useState("");
   const [busy, setBusy] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [usage, setUsage] = useState<{starts:number;limit:number;reserved_bytes:number;limit_bytes:number} | null>(null);
@@ -93,6 +114,8 @@ export default function Studio({
       const revision = ++authRevision;
       if (!session) {
         checkedUser.current = null;
+        setSubmission(null);
+        setGenerateError("");
         setUser(null);
         setLoading(false);
         setJobs([]);
@@ -122,6 +145,12 @@ export default function Studio({
           await db.auth.signOut({ scope: "local" });
           return;
         }
+        if (checkedUser.current !== session.user.id) {
+          try {
+            const saved = sessionStorage.getItem("reel-foundry:last-job:" + session.user.id);
+            setSubmission(saved ? {id: saved} : null);
+          } catch { setSubmission(null); }
+        }
         checkedUser.current = session.user.id;
         setUser(session.user);
         setLoading(false);
@@ -141,17 +170,26 @@ export default function Studio({
       const [{ data, error }, usageResult] = await Promise.all([db!
         .from("render_jobs")
         .select(columns)
-        .order("created_at", { ascending: false })
+        .order("updated_at", { ascending: false })
         .limit(50), db!.rpc("studio_usage")]);
       if (!alive) return;
-      if (error)
-        setNotice("Could not load your jobs. The studio will try again.");
-      else {
-        setJobs((data || []).map((job) => ({...job, managed_batches: Array.isArray(job.managed_batches)
+      if (error) {
+        setStatusError("Could not refresh project status. The studio will retry automatically.");
+        if (!submission) setNotice("Could not load your jobs. The studio will try again.");
+      } else {
+        setStatusError("");
+        const rows = [...(data || [])];
+        if (submission && !rows.some(row => row.id === submission.id)) {
+          const selected = await db!.from("render_jobs").select(columns).eq("id", submission.id).maybeSingle();
+          if (!alive) return;
+          if (selected.data) rows.unshift(selected.data);
+        }
+        setObserved(submission);
+        setJobs(rows.map((job) => ({...job, managed_batches: Array.isArray(job.managed_batches)
           ? job.managed_batches[0] ?? null : job.managed_batches})));
         if (!usageResult.error) setUsage(usageResult.data);
         const ready =
-          data?.filter((job) => job.status === "ready").map((job) => job.id) ??
+          rows.filter((job) => job.status === "ready").map((job) => job.id) ??
           [];
         if (ready.length) {
           const { data: loaded, error: analysisError } = await db!
@@ -184,13 +222,14 @@ export default function Studio({
       alive = false;
       clearTimeout(timer);
     };
-  }, [db, user?.id, version]);
+  }, [db, user?.id, version, submission]);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!db || busy) return;
     const form = e.currentTarget;
     const data = new FormData(form);
     setNotice("");
+    setGenerateError("");
     setBusy(true);
     try {
       if (!user) {
@@ -201,7 +240,7 @@ export default function Studio({
         if (error) throw error;
       } else {
         const id = parseLink(String(data.get("url")));
-        const { error } = await db.rpc("generate_with_fallback", {
+        const { data: jobId, error } = await db.rpc("generate_with_fallback", {
           p_allow: managedEnabled && data.get("fallback") === "on",
           p_video_id: id,
           p_count: Number(data.get("count")),
@@ -210,11 +249,12 @@ export default function Studio({
           p_game: data.get("game") || null,
         });
         if (error) throw Error(error.message);
-        refresh((v) => v + 1);
-        form.reset();
+        if (typeof jobId !== "string") throw Error("The studio did not return a project. Please try again.");
+        setSubmission({id: jobId});
+        try { sessionStorage.setItem("reel-foundry:last-job:" + user.id, jobId); } catch {}
       }
     } catch (error) {
-      setNotice(
+      (user ? setGenerateError : setNotice)(
         error instanceof Error
           ? error.message
           : "Request failed. Please try again.",
@@ -270,6 +310,9 @@ export default function Studio({
       a.click();
     } else setPlayer({ id, url: data.signedUrl });
   }
+  const submittedJob = submission && observed === submission ? jobs.find(job => job.id === submission.id) : null;
+  const availableProject = submittedJob?.status === "unavailable" && jobs.find(job => job.status === "ready" &&
+    reels.some(reel => reel.job_id === job.id && reel.status === "ready" && reel.position <= (job.reel_count ?? 0)));
   return (
     <main>
       <header>
@@ -355,7 +398,10 @@ export default function Studio({
               <label>
                 YouTube link
                 <input
-                  type="url"
+                  type="text"
+                  inputMode="url"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   name="url"
                   placeholder="https://youtu.be/…"
                   required
@@ -374,6 +420,17 @@ export default function Studio({
                 {busy ? "Submitting…" : "Generate Reels"}
               </button>
             </form>
+            {generateError ? <p className="message" role="alert">{generateError}</p> : submission && (
+              <div className="message generation-feedback">
+                <p role="status">{submittedJob ? <>
+                  <strong>{submittedJob.title || submittedJob.video_id}</strong>{" · "}
+                  {generationStatus(submittedJob, analyses.find(a => a.job_id === submittedJob.id), reels)}
+                </> : "Request received. Checking your project…"}</p>
+                {statusError && <p role="status">{statusError}</p>}
+                {submittedJob && <a href={"#project-"+submittedJob.id}>Open this project</a>}
+                {availableProject && <a href={"#project-"+availableProject.id}>Open a project with finished Reels</a>}
+              </div>
+            )}
             {db && <ExportSettings key={user.id} db={db} userId={user.id} />}
           </div>
           {usage && <details className="coverage">
@@ -394,7 +451,7 @@ export default function Studio({
                 (job.status === "ready" && ((!analysis || !["ready","failed","cancelled"].includes(analysis.status)) ||
                 batch.some((r) => ["queued","rendering"].includes(r.status))));
               return (
-              <article key={job.id}>
+              <article key={job.id} id={"project-"+job.id}>
                 <div className="row">
                   <div>
                     <span className="status">

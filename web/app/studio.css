@@ -337,3 +337,6 @@ input:focus-visible {
 .transcript .quiet {padding:3px 5px;}
 .edit-panel [aria-pressed=true] {border-color:var(--lime);color:var(--lime);}
 @media(max-width:780px){.edit-columns{grid-template-columns:1fr;}}
+
+.generation-feedback p { margin: 0 0 .45rem; }
+.generation-feedback a { color: inherit; margin-right: 1rem; text-decoration: underline; }
