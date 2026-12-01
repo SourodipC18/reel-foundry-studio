@@ -32,6 +32,8 @@ Choose **Cancel batch** while the source, analysis, or Reels are processing. You
 
 **Studio usage** shows today's worker starts and private storage usage including pending uploads. The owner studio allows two simultaneous source requests and one rendering worker, accepts sources up to 120 minutes, and budgets 900 MiB for both media buckets together. Each UTC day allows 100 starts across source retrieval, analysis, Reel rendering and editor rendering. Pending work waits for the next UTC day when the allowance runs out. A gameplay upload may reserve up to 48 MiB for an hour. The worker runs speech recognition locally. The count limit controls processing work; the hosting plan determines charges for the always-on worker.
 
+In **Your projects**, use **Remove project** to free space from a finished or cancelled project. This removes its source, Reels, and edits from the workspace. Storage usage updates after the renderer completes the background cleanup.
+
 ## Edit and export a Reel
 
 Choose **Edit** on a finished Reel. Seek in the original footage using the waveform or transcript. Under **Cut spoken footage**, trim either boundary or split, reorder, add, and remove sections. Under **Correct caption text**, select a word to change its spelling or timing. The editor also supports manual horizontal cropping, caption placement, gameplay presets, and audio levels. Drafts autosave to your owner workspace. Undo and redo are available during the editing session.

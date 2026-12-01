@@ -318,6 +318,25 @@ export default function Studio({
       setBusy(false);
     }
   }
+  async function removeProject(job: Job) {
+    if (!db || busy || !window.confirm("Remove this project and its private source, Reels, and edits?")) return;
+    setBusy(true);
+    try {
+      const {error} = await db.rpc("remove_project", {p_job: job.id});
+      if (error) throw Error(error.message);
+      if (submission?.id === job.id) {
+        setSubmission(null);
+        try { sessionStorage.removeItem("reel-foundry:last-job:" + user?.id); } catch {}
+      }
+      setJobs(previous => previous.filter(project => project.id !== job.id));
+      setNotice("Project removed. The renderer will reclaim its storage in the background.");
+      refresh(v => v + 1);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not remove the project.");
+    } finally {
+      setBusy(false);
+    }
+  }
   async function changePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!db || busy) return;
@@ -557,6 +576,8 @@ export default function Studio({
                     Retry source
                   </button>
                 )}
+                {!active && job.status !== "uploading" && !job.managed_batches &&
+                  <button className="quiet" type="button" disabled={busy} onClick={() => void removeProject(job)}>Remove project</button>}
                 {player?.id === job.id && (
                   <video controls playsInline autoPlay src={player.url} />
                 )}

@@ -364,19 +364,27 @@ def main():
         run_worker(db, Path(cache), args.once)
 
 
+def clean_uploads_and_projects(db):
+    for upload in db.request("POST", "/rest/v1/rpc/expired_source_uploads", {}):
+        db.request("DELETE", "/storage/v1/object/foundry-media", {"prefixes": upload["parts"]})
+        db.request("PATCH", "/rest/v1/render_jobs?id=eq."+upload["id"],
+                   {"detail": "MP4 upload expired. Select the file and upload it again."})
+    for project in db.request("POST", "/rest/v1/rpc/next_project_cleanup", {}):
+        if project["parts"]:
+            db.request("DELETE", "/storage/v1/object/foundry-media", {"prefixes": project["parts"]})
+        db.request("POST", "/rest/v1/rpc/complete_project_cleanup", {"p_job": project["id"]})
+
+
 def run_worker(db, cache, once):
     next_cleanup = 0
     while True:
         try:
             if time.monotonic() >= next_cleanup:
-                next_cleanup = time.monotonic() + 300
+                next_cleanup = time.monotonic() + 90
                 try:
-                    for upload in db.request("POST", "/rest/v1/rpc/expired_source_uploads", {}):
-                        db.request("DELETE", "/storage/v1/object/foundry-media", {"prefixes": upload["parts"]})
-                        db.request("PATCH", "/rest/v1/render_jobs?id=eq."+upload["id"],
-                                   {"detail": "MP4 upload expired. Select the file and upload it again."})
+                    clean_uploads_and_projects(db)
                 except (OSError, ValueError) as exc:
-                    print("Upload cleanup deferred", type(exc).__name__, flush=True)
+                    print("Storage cleanup deferred", type(exc).__name__, flush=True)
             for queue in ("render", "analysis", "reel", "edit"):
                 rows = db.request("POST", "/rest/v1/rpc/claim_"+queue, {})
                 if rows:
