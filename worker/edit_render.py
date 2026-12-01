@@ -20,7 +20,7 @@ def waveform(source):
     return values
 
 
-def render_edit(source,folder,doc,original_words,credit,game,dimensions,report=None):
+def render_edit(source,folder,doc,original_words,credit,game,dimensions,report=None, *, source_has_audio=True):
     words=list(original_words)
     for index,start,end,text in doc["changes"]:
         words[index]=[start,end,text]
@@ -33,7 +33,7 @@ def render_edit(source,folder,doc,original_words,credit,game,dimensions,report=N
         part.mkdir()
         settings={**doc,"game_offset_ms":offset}
         render_reel(source,part,dict(start_ms=start,end_ms=end,render_settings=settings),words,credit,game,dimensions,
-                    (lambda ms: report(offset+ms)) if report else None)
+                    (lambda ms: report(offset+ms)) if report else None, source_has_audio=source_has_audio)
         paths.append(part/"reel.mp4")
         for group in caption_groups(words,start,end):
             edited_groups.append([(offset+a,offset+b,text) for a,b,text in group])

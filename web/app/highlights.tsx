@@ -51,7 +51,7 @@ export default function Highlights({
   queue,
 }: {
   analysis?: Analysis;
-  videoId: string;
+  videoId: string | null;
   queue: () => Promise<void>;
 }) {
   const [count, setCount] = useState(8);
@@ -169,7 +169,7 @@ export default function Highlights({
               {candidate.excerpt && (
                 <p className="highlight-quote">{candidate.excerpt}</p>
               )}
-              <a
+              {(videoId || coverage?.public_source_url) && <a
                 className="source-link"
                 href={coverage?.public_source_url?.startsWith("https://upload.wikimedia.org/")
                   ? `${coverage.public_source_url}#t=${candidate.start_ms / 1000}`
@@ -178,7 +178,7 @@ export default function Highlights({
                 rel="noreferrer"
               >
                 Watch at {clock(candidate.start_ms)}
-              </a>
+              </a>}
             </li>
           ))}
       </ol>

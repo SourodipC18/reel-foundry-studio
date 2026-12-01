@@ -95,9 +95,44 @@ def process(db, job):
         process_render(db, job, check)
 
 
+def process_upload(db, job, target, check):
+    size = job["upload_bytes"]
+    keys = [f"{job['user_id']}/{job['id']}/upload/source-{i:04d}"
+            for i, _ in enumerate(range(0, size, CHUNK))]
+    digest = hashlib.sha256()
+    remaining = size
+    with target.open("wb") as file:
+        for key in keys:
+            check()
+            chunk = db.request("GET", "/storage/v1/object/foundry-media/"+key, raw=True)
+            if len(chunk) != min(remaining, CHUNK):
+                raise ValueError("The uploaded MP4 is incomplete.")
+            remaining -= len(chunk)
+            digest.update(chunk)
+            file.write(chunk)
+    try:
+        with target.open("rb") as file:
+            if file.read(12)[4:8] != b"ftyp":
+                raise ValueError("Missing MP4 header.")
+        probe = inspect(target, input_format="mov")
+        duration = float(probe["format"]["duration"])
+        if not any(stream["codec_type"] == "video" for stream in probe["streams"]):
+            raise ValueError("Missing video stream.")
+    except (ValueError, KeyError, subprocess.SubprocessError) as exc:
+        raise ValueError("The uploaded MP4 could not be read. Choose a playable MP4 video.") from exc
+    if not 15 <= duration <= 7200:
+        raise ValueError("The source must run between 15 seconds and 120 minutes.")
+    check()
+    db.update(job, status="ready", source={"parts": keys, "bytes": size, "sha256": digest.hexdigest(),
+              "source_probe": probe, "attribution": "Owner-provided video"}, detail=None, lease=None)
+
+
 def process_render(db, job, check):
     try:
         with tempfile.TemporaryDirectory() as temp:
+            if job.get("upload_bytes"):
+                process_upload(db, job, Path(temp) / "source.mp4", check)
+                return
             folder = Path(temp) / "source"
             env = dict(os.environ)
             # Only this workspace's operator-configured private catalog may be used.
@@ -149,7 +184,7 @@ def process_render(db, job, check):
             db.update(job, status="ready", detail=detail, source=manifest, export_key=export, lease=None)
     except Exception as exc:
         if isinstance(exc, ValueError):
-            detail = str(exc) if str(exc).startswith(("Source acquisition", "The source must", "The 900 MiB")) else "Invalid source or catalog response."
+            detail = str(exc) if str(exc).startswith(("Source acquisition", "The source must", "The 900 MiB", "The uploaded MP4")) else "Invalid source or catalog response."
         else:
             detail = "The worker could not complete this render. Retry the source."
         print("Job failed", job["id"], type(exc).__name__, flush=True)
@@ -220,10 +255,12 @@ def process_reel(db, job, folder):
             with tempfile.TemporaryDirectory(dir=folder) as output:
                 dest = Path(output)
                 doc = job.get("document")
+                stream_info = manifest["source_probe"]["streams"]
+                source_has_audio = any(stream["codec_type"] == "audio" for stream in stream_info)
                 if "edit_id" in job:
                     from edit_render import waveform, render_edit
                     if job["needs_wave"]:
-                        db.request("POST","/rest/v1/editor_waves",{"job_id":job["job_id"],"peaks":waveform(source)},
+                        db.request("POST","/rest/v1/editor_waves",{"job_id":job["job_id"],"peaks":waveform(source) if source_has_audio else [0]},
                                    extra={"Prefer":"resolution=ignore-duplicates"})
                     if doc is None:
                         db.update(job,status="ready",lease=None)
@@ -256,9 +293,9 @@ def process_reel(db, job, folder):
                         db.update(job,progress=progress)
                         previous_progress=progress
                 if doc:
-                    captions=render_edit(source,dest,doc,job["words"],credit,game,dimensions,report)
+                    captions=render_edit(source,dest,doc,job["words"],credit,game,dimensions,report,source_has_audio=source_has_audio)
                 else:
-                    captions=render_reel(source,dest,job["candidate"],job["words"],credit,game,dimensions,report)
+                    captions=render_reel(source,dest,job["candidate"],job["words"],credit,game,dimensions,report,source_has_audio=source_has_audio)
                 info = inspect(dest/"reel.mp4")
                 if abs(float(info["format"]["duration"])-duration) > .15:
                     raise ValueError("Reel duration does not match the selected passage.")
@@ -328,8 +365,18 @@ def main():
 
 
 def run_worker(db, cache, once):
+    next_cleanup = 0
     while True:
         try:
+            if time.monotonic() >= next_cleanup:
+                next_cleanup = time.monotonic() + 300
+                try:
+                    for upload in db.request("POST", "/rest/v1/rpc/expired_source_uploads", {}):
+                        db.request("DELETE", "/storage/v1/object/foundry-media", {"prefixes": upload["parts"]})
+                        db.request("PATCH", "/rest/v1/render_jobs?id=eq."+upload["id"],
+                                   {"detail": "MP4 upload expired. Select the file and upload it again."})
+                except (OSError, ValueError) as exc:
+                    print("Upload cleanup deferred", type(exc).__name__, flush=True)
             for queue in ("render", "analysis", "reel", "edit"):
                 rows = db.request("POST", "/rest/v1/rpc/claim_"+queue, {})
                 if rows:

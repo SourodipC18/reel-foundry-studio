@@ -14,6 +14,10 @@ Add an authorized MP4 or WebM once under **Add a gameplay preset**. Selecting it
 
 A short or repetitive video may yield fewer distinct Reels. Submit the same link to retry failed work or increase the count. Completed exports and the full-source analysis are reused. Open **Source highlights** to review the ranked passages and scan coverage. No Vyro account is required. A link still needs a matching accessible video file.
 
+## Upload an MP4
+
+Under **Generate Reels**, change **Source** to **Upload MP4**, select a playable file you have permission to clip, and generate. Uploads support files up to 256 MiB and source durations from 15 seconds to 120 minutes, subject to the workspace storage limit. The browser sends the file directly to private storage in 16 MiB parts. Keep the tab open while the upload completes. After the job is queued, analysis and rendering continue in the cloud. The finished Reels use the same editor, captions, and downloads as YouTube projects.
+
 ## Cross-creator links and optional Vizard processing
 
 The free route accepts YouTube links across creators and needs no YouTube API key. It checks connected original-footage catalogs, then searches reviewed Commons records by structured YouTube ID and source credit. Publisher attribution, matching video identity, file integrity and license checks apply. The independent ranker considers complete speech and visual sequences, including a motion burst followed by a quiet reaction. Scores estimate editorial appeal. The studio does not measure future views.

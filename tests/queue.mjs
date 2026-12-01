@@ -9,7 +9,7 @@ create function auth.uid() returns uuid language sql stable as $$select nullif(c
 grant usage on schema auth to authenticated, anon, service_role;
 create schema storage; create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint);
 create table storage.objects(bucket_id text,name text,metadata jsonb); alter table storage.objects enable row level security;
-grant usage on schema storage to authenticated; grant select on storage.objects to authenticated;
+grant usage on schema storage to authenticated; grant select,insert on storage.objects to authenticated;
 `);
 await db.exec(
   await readFile(
@@ -44,6 +44,7 @@ await db.exec(await readFile(new URL("../supabase/migrations/20261130000300_reel
 await db.exec(await readFile(new URL("../supabase/migrations/20261130000400_reel_progress.sql",import.meta.url),"utf8"));
 await db.exec(await readFile(new URL("../supabase/migrations/20261130000500_batch_reliability.sql",import.meta.url),"utf8"));
 await db.exec(await readFile(new URL("../supabase/migrations/20261130000600_managed_fallback.sql",import.meta.url),"utf8"));
+await db.exec(await readFile(new URL("../supabase/migrations/20261201000100_source_uploads.sql",import.meta.url),"utf8"));
 const alice = "00000000-0000-0000-0000-000000000001",
   bob = "00000000-0000-0000-0000-000000000002";
 const query = async (sql, args = []) => (await db.query(sql, args)).rows;
@@ -250,6 +251,27 @@ assert.equal((await query("select job_id from managed_batches")).length,0);
 await login(alice);
 assert.equal((await query("select job_id from managed_batches")).length,1);
 await assert.rejects(()=>reserve(paidJob.lease,1,10),/permission denied/);
+await db.exec("reset role");
+await query("delete from storage.objects where name='near-cap'");
+await query("update render_jobs set status='failed' where id=$1",[paid.id]);
+const uploadId="00000000-0000-0000-0000-000000000033";
+const uploadKey=alice+"/"+uploadId+"/upload/source-0000";
+await login(alice);
+await query("select begin_source_upload($1,'Lesson.mp4',100,5)",[uploadId]);
+await assert.rejects(()=>query("select finish_source_upload($1,'clean','auto',null)",[uploadId]),/incomplete/);
+await assert.rejects(()=>query("insert into storage.objects values ('foundry-media',$1,$2)",[uploadKey+"x",{size:100}]),/row-level security/);
+await login(bob);
+await assert.rejects(()=>query("insert into storage.objects values ('foundry-media',$1,$2)",[uploadKey,{size:100}]),/row-level security/);
+await login(alice);
+await query("insert into storage.objects values ('foundry-media',$1,$2)",[uploadKey,{size:100}]);
+assert.equal((await query("select name from storage.objects where name=$1",[uploadKey])).length,0);
+await query("select finish_source_upload($1,'bold','fit',null)",[uploadId]);
+await query("select finish_source_upload($1,'clean','auto',null)",[uploadId]);
+await query("select control_batch($1,false)",[uploadId]);
+await query("select control_batch($1,true)",[uploadId]);
+assert.equal((await query("select status from render_jobs where id=$1",[uploadId]))[0].status,"queued");
+await db.exec("reset role");
+assert.equal((await query("select video_id,export_settings from render_jobs where id=$1",[uploadId]))[0].export_settings.style,"bold");
 await db.exec("reset role; delete from studio_members");
 await login(alice);
 assert.equal((await query("select id from render_jobs")).length, 0);

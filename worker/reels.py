@@ -81,7 +81,7 @@ def bold_captions(words,start,end,caption_y=None):
     return header+"\n".join(lines)+"\n"
 
 
-def render_reel(source, folder, candidate, words, credit, game=None, dimensions=None, report=None):
+def render_reel(source, folder, candidate, words, credit, game=None, dimensions=None, report=None, *, source_has_audio=True):
     from framing import portrait_view
 
     start, end = candidate["start_ms"], candidate["end_ms"]
@@ -119,7 +119,17 @@ def render_reel(source, folder, candidate, words, credit, game=None, dimensions=
         command += ["-map","0:V:0","-filter_threads","1","-vf",vf+",fps=30"+overlay]
     volume = float(settings.get("volume",1))
     game_volume = float(settings.get("game_volume",0))
-    if game and game_volume and settings.get("game_has_audio"):
+    if not source_has_audio:
+        if game:
+            graph = command.index("-filter_complex")+1
+            if game_volume and settings.get("game_has_audio"):
+                command[graph] += f";[1:a:0]volume={game_volume},apad[a]"
+            else:
+                command[graph] += ";anullsrc=r=48000:cl=stereo[a]"
+        else:
+            command += ["-filter_complex", "anullsrc=r=48000:cl=stereo[a]"]
+        command += ["-map","[a]"]
+    elif game and game_volume and settings.get("game_has_audio"):
         graph = command.index("-filter_complex")+1
         command[graph]+=f";[0:a:0]volume={volume}[voice];[1:a:0]volume={game_volume}[ga];[voice][ga]amix=inputs=2:duration=first:normalize=0[a]"
         command+=["-map","[a]"]

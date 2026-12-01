@@ -10,10 +10,11 @@ FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
 FFPROBE = os.environ.get("FFPROBE", "ffprobe")
 
 
-def inspect(path):
+def inspect(path, input_format=None):
     fields = "format=duration,size:stream=codec_type,codec_name,width,height,avg_frame_rate,duration"
+    options = ["-f", input_format] if input_format else []
     result = subprocess.check_output([FFPROBE, "-v", "error", "-of", "json",
-                                      "-show_entries", fields, str(path)])
+                                      "-show_entries", fields, *options, str(path)], timeout=30)
     return json.loads(result)
 
 
