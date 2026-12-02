@@ -23,7 +23,7 @@ type Job = {
 const columns =
   "id,video_id,status,title,creator,detail,created_at,export_key,reel_count,managed_batches(project_id,detail)";
 const stages: Record<string, string> = {
-  uploading: "Waiting for MP4 upload",
+  uploading: "Waiting for video upload",
   queued: "Queued",
   acquiring: "Finding full source",
   rendering: "Rendering excerpt",
@@ -95,7 +95,7 @@ export default function Studio({
   const [observed, setObserved] = useState<typeof submission>(null);
   const [statusError, setStatusError] = useState("");
   const [generateError, setGenerateError] = useState("");
-  const [sourceMode, setSourceMode] = useState<"youtube" | "mp4">("youtube");
+  const [sourceMode, setSourceMode] = useState<"youtube" | "upload">("youtube");
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -249,10 +249,10 @@ export default function Studio({
           p_game: data.get("game") || null,
         };
         let jobId: string;
-        if (sourceMode === "mp4") {
+        if (sourceMode === "upload") {
           const file = data.get("source-file");
-          if (!(file instanceof File) || !/\.mp4$/i.test(file.name) || !file.size || file.size > 256 * 1024 * 1024)
-            throw Error("Choose an MP4 file up to 256 MiB.");
+          if (!(file instanceof File) || !/\.(mp4|mov|m4v|webm|mkv|avi|mts|m2ts|ts|mpg|mpeg)$/i.test(file.name) || !file.size || file.size > 256 * 1024 * 1024)
+            throw Error("Choose an MP4, MOV, WebM, MKV, AVI or MPEG video up to 256 MiB.");
           if (data.get("source-permission") !== "on") throw Error("Confirm you have permission to clip this video.");
           jobId = crypto.randomUUID();
           setUploadProgress(0);
@@ -270,7 +270,7 @@ export default function Studio({
             );
             if (uploaded.error) {
               await db.rpc("abandon_source_upload", {p_id: jobId});
-              throw Error("MP4 upload interrupted. " + uploaded.error.message + " Select the file and try again.");
+              throw Error("Video upload interrupted. " + uploaded.error.message + " Select the file and try again.");
             }
             setUploadProgress(Math.floor((offset + part.size) * 100 / file.size));
           }
@@ -452,17 +452,17 @@ export default function Studio({
           <div className="panel">
             <h2>Generate Reels</h2>
             <p>
-              Paste a supported YouTube link or upload an MP4. Reels appear as they finish.
+              Paste a supported YouTube link or upload a video. Reels appear as they finish.
             </p>
             <form id="render-form" className="source-form" onSubmit={submit}>
               <label>
                 Source
                 <select value={sourceMode} disabled={busy} onChange={(event) => {
-                  setSourceMode(event.target.value === "mp4" ? "mp4" : "youtube");
+                  setSourceMode(event.target.value === "upload" ? "upload" : "youtube");
                   setGenerateError("");
                 }}>
                   <option value="youtube">YouTube link</option>
-                  <option value="mp4">Upload MP4</option>
+                  <option value="upload">Upload video</option>
                 </select>
               </label>
               {sourceMode === "youtube" ? <label>
@@ -470,8 +470,8 @@ export default function Studio({
                 <input type="text" inputMode="url" autoCapitalize="none" spellCheck={false}
                   name="url" placeholder="https://youtu.be/…" required />
               </label> : <>
-                <label>MP4 file (up to 256 MiB)
-                  <input type="file" name="source-file" accept=".mp4,video/mp4" required disabled={busy} />
+                <label>Video file (up to 256 MiB)
+                  <input type="file" name="source-file" accept=".mp4,.mov,.m4v,.webm,.mkv,.avi,.mts,.m2ts,.ts,.mpg,.mpeg" required disabled={busy} />
                 </label>
                 <label><input type="checkbox" name="source-permission" required /> I have permission to clip this video.</label>
               </>}
@@ -488,7 +488,7 @@ export default function Studio({
                 {busy ? "Submitting…" : "Generate Reels"}
               </button>
             </form>
-            {uploadProgress !== null ? <p className="message" role="status">Uploading MP4 · {uploadProgress}%</p> : generateError ? <p className="message" role="alert">{generateError}</p> : submission && (
+            {uploadProgress !== null ? <p className="message" role="status">Uploading video · {uploadProgress}%</p> : generateError ? <p className="message" role="alert">{generateError}</p> : submission && (
               <div className="message generation-feedback">
                 <p role="status">{submittedJob ? <>
                   <strong>{submittedJob.title || submittedJob.video_id}</strong>{" · "}
@@ -497,7 +497,7 @@ export default function Studio({
                 {statusError && <p role="status">{statusError}</p>}
                 {submittedJob && <a href={"#project-"+submittedJob.id}>Open this project</a>}
                 {submittedJob?.status === "unavailable" && sourceMode === "youtube" &&
-                  <button type="button" className="quiet" disabled={busy} onClick={() => setSourceMode("mp4")}>Upload the MP4</button>}
+                  <button type="button" className="quiet" disabled={busy} onClick={() => setSourceMode("upload")}>Upload the video</button>}
                 {availableProject && <a href={"#project-"+availableProject.id}>Open a project with finished Reels</a>}
               </div>
             )}

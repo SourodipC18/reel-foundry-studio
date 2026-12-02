@@ -106,25 +106,38 @@ def process_upload(db, job, target, check):
             check()
             chunk = db.request("GET", "/storage/v1/object/foundry-media/"+key, raw=True)
             if len(chunk) != min(remaining, CHUNK):
-                raise ValueError("The uploaded MP4 is incomplete.")
+                raise ValueError("The uploaded video is incomplete.")
             remaining -= len(chunk)
             digest.update(chunk)
             file.write(chunk)
-    try:
-        with target.open("rb") as file:
-            if file.read(12)[4:8] != b"ftyp":
-                raise ValueError("Missing MP4 header.")
-        probe = inspect(target, input_format="mov")
-        duration = float(probe["format"]["duration"])
-        if not any(stream["codec_type"] == "video" for stream in probe["streams"]):
-            raise ValueError("Missing video stream.")
-    except (ValueError, KeyError, subprocess.SubprocessError) as exc:
-        raise ValueError("The uploaded MP4 could not be read. Choose a playable MP4 video.") from exc
-    if not 15 <= duration <= 7200:
-        raise ValueError("The source must run between 15 seconds and 120 minutes.")
+    from upload_video import normalize, probe_upload, validate_duration
+
+    probe, browser_compatible = probe_upload(target)
+    duration = validate_duration(probe)
+    checksum = digest.hexdigest()
+    if not browser_compatible:
+        db.update(job, status="rendering", detail="Preparing the video for browser playback.")
+        converted = target.with_name("normalized.mp4")
+        probe = normalize(target, converted, duration)
+        size = converted.stat().st_size
+        with converted.open("rb") as file:
+            checksum = hashlib.file_digest(file, "sha256").hexdigest()
+        prefix = f"{job['user_id']}/{job['id']}/normalized-{checksum}"
+        objects = {f"{prefix}/source-{i:04d}": min(CHUNK, size-offset)
+                   for i, offset in enumerate(range(0, size, CHUNK))}
+        check()
+        db.update(job, status="saving", detail=None)
+        db.reserve(objects)
+        with converted.open("rb") as file:
+            for key, length in objects.items():
+                check()
+                db.put(key, file.read(length), "application/octet-stream")
+        keys = list(objects)
     check()
-    db.update(job, status="ready", source={"parts": keys, "bytes": size, "sha256": digest.hexdigest(),
-              "source_probe": probe, "attribution": "Owner-provided video"}, detail=None, lease=None)
+    db.update(job, status="ready", creator="Video upload", detail=None,
+              source={"parts": keys, "bytes": size, "sha256": checksum,
+                      "source_probe": probe, "attribution": "Owner-provided video"}, lease=None)
+
 
 
 def process_render(db, job, check):
@@ -184,7 +197,7 @@ def process_render(db, job, check):
             db.update(job, status="ready", detail=detail, source=manifest, export_key=export, lease=None)
     except Exception as exc:
         if isinstance(exc, ValueError):
-            detail = str(exc) if str(exc).startswith(("Source acquisition", "The source must", "The 900 MiB", "The uploaded MP4")) else "Invalid source or catalog response."
+            detail = str(exc) if str(exc).startswith(("Source acquisition", "The source must", "The 900 MiB", "The uploaded video")) else "Invalid source or catalog response."
         else:
             detail = "The worker could not complete this render. Retry the source."
         print("Job failed", job["id"], type(exc).__name__, flush=True)
