@@ -1,0 +1,36 @@
+{
+  "lecture": {
+    "source": "MIT OpenCourseWare, Gilbert Strang, Elimination with Matrices, full lecture",
+    "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/resources/lecture-2-elimination-with-matrices/",
+    "basis": "Three existing caption-based reference points expanded to complete exchanges using the publisher transcript.",
+    "moments": [[323.8, 327.3, 332.6], [1424.1, 1429.5, 1445], [2595.3, 2600.3, 2608.9]]
+  },
+  "jLZtwPaUUMs": {
+    "source": "BANDAI NAMCO Europe, Deadcore, Jumps and Blasts",
+    "url": "https://www.youtube.com/watch?v=jLZtwPaUUMs",
+    "basis": "The approach to the circular platform, purple blast, and the player's exit.",
+    "moments": [[39, 45, 50]], "ordinary": [[6, 14]]
+  },
+  "reaction": {
+    "source": "Scripted local side-by-side fixture with an inserted silent yellow card at 23s and synthesized Hinglish response from 28s. This is a timing control.",
+    "moments": [[22.5, 28, 35]], "ordinary": [[45, 60]]
+  },
+  "dvd": {
+    "source": "Freakout after DVD Player Screensaver Bubble Hits Corner Perfectly",
+    "url": "https://commons.wikimedia.org/wiki/File:Freakout_after_DVD_Player_Screensaver_Bubble_Hits_Corner_Perfectly.webm",
+    "basis": "Disc approaches the screen corner and the camera and crowd react.",
+    "moments": [[15, 18.5, 21.5]]
+  },
+  "dEke0jIdNew": {
+    "source": "Premitre, Red Eclipse 1.5 Gameplay #1",
+    "url": "https://www.youtube.com/watch?v=dEke0jIdNew",
+    "basis": "Held-out creator. The player approaches the corridor, encounters an opponent and takes damage. Lobby/menu footage is a negative example.",
+    "moments": [[64, 70, 75]], "ordinary": [[5, 10]]
+  },
+  "cartoon": {
+    "source": "Asradidi K. Sath, Old Cartoon Reaction, A Tale of Two Kitties. Test excerpt starts at 48s of the source.",
+    "url": "https://commons.wikimedia.org/wiki/File:Old_Cartoon_Reaction_-_A_Tale_Of_Two_Kitties_-_Asradidi_K._Sath.webm",
+    "basis": "The two cats trade gestures and the host smiles at their exchange, before the ladder shot. Times are relative to the 54s excerpt.",
+    "moments": [[10, 15, 20]]
+  }
+}

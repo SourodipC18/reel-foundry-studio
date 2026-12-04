@@ -294,8 +294,13 @@ def process_reel(db, job, folder):
                     settings["game_has_audio"]=any(s["codec_type"]=="audio" for s in game_info["streams"])
                     if not settings.get("loop") and float(game_info["format"]["duration"])<duration:
                         game = None
-                video = next(stream for stream in manifest["source_probe"]["streams"] if stream["codec_type"]=="video")
+                video = next(stream for stream in inspect(source)["streams"] if stream["codec_type"]=="video"
+                             and not stream.get("disposition", {}).get("attached_pic"))
                 dimensions = (video["width"],video["height"])
+                rotation = next((side["rotation"] for side in video.get("side_data_list", []) if "rotation" in side),
+                                video.get("tags", {}).get("rotate", 0))
+                if round(float(rotation)) % 180 == 90:
+                    dimensions = dimensions[::-1]
                 credit = manifest.get("attribution", "") + " | Reel with timed captions"
                 previous_progress = 0
                 def report(ms):

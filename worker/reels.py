@@ -82,7 +82,7 @@ def bold_captions(words,start,end,caption_y=None):
 
 
 def render_reel(source, folder, candidate, words, credit, game=None, dimensions=None, report=None, *, source_has_audio=True):
-    from framing import portrait_view
+    from framing import shot_plan, layout_filter, prepare_shots
 
     start, end = candidate["start_ms"], candidate["end_ms"]
     settings = candidate.get("render_settings",{})
@@ -97,7 +97,17 @@ def render_reel(source, folder, candidate, words, credit, game=None, dimensions=
             overlay = (",subtitles=captions.srt:original_size=1080x1920:force_style='"
                        f"FontName=DejaVu Sans,FontSize=10,Bold=1,Outline=1,Shadow=0,MarginL=12,MarginR=12,MarginV={round(288*(1-settings.get('caption_y',84)/100))}'")
     height = 960 if game else 1920
-    vf = portrait_view(source,start,end,dimensions or (16,9),height,settings.get("frame","fit"))
+    dimensions = dimensions or (16,9)
+    vf = (f"scale=1080:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+          f"pad=1080:{height}:(ow-iw)/2:(oh-ih)/2:color=0x101010,setsar=1")
+    playlist = None
+    if settings.get("frame") == "auto":
+        plan = shot_plan(source,start,end,dimensions,height,settings)
+        if len(plan)==1:
+            vf = layout_filter(plan[0][2],dimensions,height)
+        else:
+            playlist = prepare_shots(Path(source).resolve(),plan,dimensions,height,folder)
+            vf = "setsar=1"
     if settings.get("frame")=="crop":
         ratio=1080/height
         pivot=float(settings.get("crop",.5))
@@ -111,12 +121,17 @@ def render_reel(source, folder, candidate, words, credit, game=None, dimensions=
         if settings.get("game_offset_ms"):
             command += ["-ss",str(settings["game_offset_ms"]/1000)]
         command += ["-protocol_whitelist","file,pipe","-format_whitelist","mov,matroska,webm","-threads","1","-i",str(game)]
+    video_stream = "0:V:0"
+    if playlist:
+        video_stream = "2:v:0" if game else "1:v:0"
+        command += ["-f","concat","-safe","1","-threads","1","-i",str(playlist.resolve())]
+    if game:
         bottom = "scale=1080:960:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:960:(ow-iw)/2:(oh-ih)/2,setsar=1"
         command += ["-filter_complex_threads","1","-filter_complex",
-                    f"[0:V:0]{vf},fps=30[top];[1:V:0]{bottom},fps=30[bottom];[top][bottom]vstack=inputs=2{overlay}[out]",
+                    f"[{video_stream}]{vf},fps=30[top];[1:V:0]{bottom},fps=30[bottom];[top][bottom]vstack=inputs=2{overlay}[out]",
                     "-map","[out]"]
     else:
-        command += ["-map","0:V:0","-filter_threads","1","-vf",vf+",fps=30"+overlay]
+        command += ["-map",video_stream,"-filter_threads","1","-vf",vf+",fps=30"+overlay]
     volume = float(settings.get("volume",1))
     game_volume = float(settings.get("game_volume",0))
     if not source_has_audio:

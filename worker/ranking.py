@@ -68,14 +68,14 @@ def action_reactions(words, visual, threshold):
             # Keep the rest of the short reaction sentence when the transcript provides it.
             end = words[last][1]
             for j in range(last+1, len(words)):
-                if words[j-1][2].endswith((".", "!", "?")) or words[j][0]-end > 650 or words[j][1]-start > 6000:
+                if words[j-1][2].endswith((".", "!", "?", "।", "？", "！", "؟")) or words[j][0]-end > 650 or words[j][1]-start > 6000:
                     break
                 end = words[j][1]
             pairs.append((near[0], end))
     return pairs
 
 
-def rank(duration, words, audio, visual, *, wider=False):
+def rank(duration, words, audio, visual, *, wider=False, events=()):
     minimum, maximum = (8_000, 90_000) if wider else (15_000, 60_000)
     lengths = (10_000, 24_000, 41_000, 65_000, 84_000) if wider else (21_000, 31_000, 45_000, 54_000)
     if duration < minimum:
@@ -85,7 +85,7 @@ def rank(duration, words, audio, visual, *, wider=False):
         (previous[1], following[0])
         for previous, following in zip(words, words[1:])
         if following[0] - previous[1] >= 350
-        or previous[2].endswith((".", "!", "?"))
+        or previous[2].endswith((".", "!", "?", "।", "？", "！", "؟"))
     ]
     cuts = [v[0] for v in visual if v[2] >= .33]
     opening_edges = sorted(set([0] + [p[1] for p in spoken_breaks] + cuts))
@@ -102,6 +102,9 @@ def rank(duration, words, audio, visual, *, wider=False):
     arcs = action_reactions(words, visual, max(12, background*3, background+4))
     arc_ends = sorted(arcs, key=lambda a: a[1])
     windows = set()
+    for t, _, _ in events:
+        start = min(max(0, t - 12000), max(0, duration - 27000))
+        windows.add((start, min(duration, start + 27000)))
     for motion, reaction_end in arcs:
         # Keep a lead-in and let the reaction finish even when the words are quiet.
         end = min(duration, reaction_end + 300)
@@ -125,7 +128,7 @@ def rank(duration, words, audio, visual, *, wider=False):
         ending = " ".join(word[2] for word in spoken[len(spoken)//2:])
         opening_question = "?" in opening or match_score(OPENING, opening)
         conclusion = match_score(PAYOFF, ending)
-        closes_sentence = bool(spoken and spoken[-1][2].endswith((".", "!", "?")))
+        closes_sentence = bool(spoken and spoken[-1][2].endswith((".", "!", "?", "।", "？", "！", "؟")))
         reaction = match_score(REACTION, ending)
         starts_clean = start in opening_edges
         ends_clean = end in closing_edges
@@ -139,7 +142,9 @@ def rank(duration, words, audio, visual, *, wider=False):
         visual_arc = payoff_motion and first_motion-start >= 1000 and end-last_motion >= 500
         audio_peaks = sum(p[1] > max(-32, floor + 8) for p in audio_slice)
         speech_terms = terms(text)
-        if len(spoken) < 12 and visual_strength < .35 and audio_peaks < 4:
+        local_events = features(events, start + min(2500, (end-start)//4), end-500)
+        lead = max(local_events, key=lambda event: event[2], default=None)
+        if not lead and len(spoken) < 12 and visual_strength < .35 and audio_peaks < 4:
             continue
         # A likely voice change needs both speech separated by a pause and a change in
         # broad frequency balance. It is an acoustic cue, not a speaker identity.
@@ -162,6 +167,9 @@ def rank(duration, words, audio, visual, *, wider=False):
                        for motion, finish in arc_ends[near_end:bisect_left(arc_ends, end+1, key=lambda a:a[1])])
         if sequence:
             score += 26 if first_motion - start <= 12000 else 8
+        if lead:
+            score += round(18 * lead[2])
+            score = max(score, 35 + round(14 * lead[2]))
         if score < 35:
             continue
         reasons = []
@@ -179,6 +187,8 @@ def rank(duration, words, audio, visual, *, wider=False):
             reasons.append("the closing dialogue includes a reaction")
         if not reasons:
             reasons.append("includes a sustained spoken passage" if spoken else "includes a distinct burst of motion and sound")
+        if lead:
+            reasons.insert(0, f"includes a candidate event ({lead[1]})")
         reason = "This window " + " and ".join(reasons[:2]) + "."
         candidate = {"start_ms":start,"end_ms":end,"score":min(100, round(score)), "title":title_for(text, bool(action)),
                      "reason":reason,"excerpt":text[:360]}

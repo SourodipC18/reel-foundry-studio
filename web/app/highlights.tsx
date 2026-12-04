@@ -23,6 +23,7 @@ export type Analysis = {
     visual_samples: number;
     audio_samples: number;
     elapsed_scan_seconds: number;
+    event_leads?: { time_ms: number; cue: string; start_ms: number; end_ms: number }[];
     public_source_url?: string;
   } | null;
   candidates: Candidate[] | null;
@@ -187,6 +188,13 @@ export default function Highlights({
           {more ? "Show selected count" : "Review more candidates"}
         </button>
       )}
+      {!!coverage?.event_leads?.length && <details className="coverage">
+        <summary>Candidate moments from the full scan ({coverage.event_leads.length})</summary>
+        <ol>{coverage.event_leads.map((lead, index) => <li key={index}>
+          <time>{clock(lead.time_ms)}</time> · {lead.cue}
+          <p>Source context {clock(lead.start_ms)}–{clock(lead.end_ms)}</p>
+        </li>)}</ol>
+      </details>}
       {coverage && (
         <details className="coverage">
           <summary>Analysis coverage</summary>

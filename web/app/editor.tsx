@@ -12,6 +12,8 @@ type Draft = {
   style: string;
   frame: string;
   crop: number;
+  panels?: "auto" | "left" | "right";
+  divider?: number;
   caption_y: number;
   volume: number;
   game_volume: number;
@@ -670,6 +672,19 @@ export default function Editor({
                 <option value="crop">Manual crop</option>
               </select>
             </label>
+            {doc.frame === "auto" && <>
+              <label>Panel layout
+                <select value={doc.panels || "auto"} onChange={(e) => setField("panels", e.target.value)}>
+                  <option value="auto">Detect each shot</option>
+                  <option value="left">Stack left panel above right</option>
+                  <option value="right">Stack right panel above left</option>
+                </select>
+              </label>
+              {doc.panels && doc.panels !== "auto" && <label>Source panel divider · {Math.round((doc.divider ?? .5)*100)}%
+                <input type="range" min="0.2" max="0.8" step="0.01" value={doc.divider ?? .5}
+                  onChange={(e) => setField("divider", Number(e.target.value))}/>
+              </label>}
+            </>}
             <label>
               Gameplay layout
               <select

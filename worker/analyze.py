@@ -13,12 +13,14 @@ from pathlib import Path
 import numpy as np
 
 from ranking import rank
+from discovery import AudioEvents, proposals, semantic_proposals
+from gpt_review import enabled
 
-MODEL = os.environ.get("FOUNDRY_WHISPER_MODEL", "/models/foundry-tiny")
+MODEL = os.environ.get("FOUNDRY_WHISPER_MODEL", "/models/foundry-small")
 FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
 WINDOW_MS = 120_000
 OVERLAP_MS = 6_000
-WORDS_VERSION = 1
+WORDS_VERSION = 2
 
 
 def spans(duration):
@@ -49,7 +51,18 @@ def visual_signal(source, target, start, end, fps=2, width=96):
         return []
     tiles = motion.reshape(-1, 3, height // 3, 4, width // 4).mean(axis=(2, 4))
     scene = (motion > 40).mean(axis=(1, 2))
-    return [[round(start + (i+1)*1000/fps), round(float(level), 2), round(float(cut), 3)]
+    # Detect a new image that stays still in one region while people elsewhere move.
+    # Comparing the same tile before and after the change also catches silent slides.
+    holds = np.zeros(len(tiles))
+    for i in range(2, len(tiles)-4):
+        before = tiles[i-2:i].mean(axis=0)
+        after = tiles[i+1:i+5].max(axis=0)
+        step = tiles[i]
+        stable = (step > 12) & (after < step*.22) & (before < step*.30)
+        if stable.any():
+            holds[i] = step[stable].max()
+    return [[round(start + (i+1)*1000/fps), round(float(level), 2), round(float(cut), 3),
+             round(float(holds[i]), 2)]
             for i, (level, cut) in enumerate(zip(tiles.max(axis=(1, 2)), scene))]
 
 
@@ -106,6 +119,7 @@ def scan(source, duration, has_audio, directory, advance, previous=None):
         "version": WORDS_VERSION, "windows": [], "language": None,
     }
     model = None
+    detector = AudioEvents() if has_audio else None
     for index in range(len(checkpoint["windows"]), len(windows)):
         start, end, core_start, core_end = windows[index]
         visuals = directory / "scan.raw"
@@ -113,23 +127,28 @@ def scan(source, duration, has_audio, directory, advance, previous=None):
         advance("scanning", 10 + 80 * index // len(windows), None, f"Scanning {section}.")
         motion = [p for p in visual_signal(source, visuals, start, end)
                   if core_start <= p[0] < core_end]
-        words, energy = [], []
+        words, energy, sounds = [], [], []
         if has_audio:
             audio = directory / "scan.wav"
             ffmpeg(source, start, end, ["-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
                                         "-c:a", "pcm_s16le"], audio)
             energy = [p for p in audio_signal(audio, start) if core_start <= p[0] < core_end]
+            sounds = detector.detect(audio, start, core_start, core_end)
             if any(p[1] > -54 for p in energy):
                 advance("transcribing", 10 + 80 * index // len(windows), None, f"Transcribing {section}.")
                 if model is None:
                     model = obtain_model()
                 words, language = timed_words(model, audio, start, core_start, core_end,
-                                              duration, checkpoint["language"])
+                                              duration, None)
                 if len(words) >= 10:
                     checkpoint["language"] = language
+        events = proposals(words, motion, sounds, core_start, core_end)
+        if enabled():
+            advance("scanning", 10 + 80 * index // len(windows), None, f"Reviewing frames and dialogue in {section}.")
+            events.extend(semantic_proposals(source, words, core_start, core_end))
         checkpoint["windows"].append({
             "context_ms": [start, end], "covered_ms": [core_start, core_end],
-            "words": words, "audio": energy, "visual": motion,
+            "words": words, "audio": energy, "visual": motion, "events": sorted(events),
         })
         advance("scanning", 10 + 80 * (index + 1) // len(windows), checkpoint, f"Scanned through {stamp(core_end)} of {stamp(duration)}.")
 
@@ -144,8 +163,9 @@ def scan(source, duration, has_audio, directory, advance, previous=None):
     words.sort(key=lambda word: (word[0], word[1]))
     audio = [point for window in indexed for point in window["audio"]]
     visual = [point for window in indexed for point in window["visual"]]
-    candidates = rank(duration, words, audio, visual)
-    wider = rank(duration, words, audio, visual, wider=True)
+    events = sorted(event for window in indexed for event in window["events"])
+    candidates = rank(duration, words, audio, visual, events=events)
+    wider = rank(duration, words, audio, visual, wider=True, events=events)
     review = candidates[:10] + wider[:5]
     for index, candidate in enumerate(review):
         advance("ranking", 92 + 7 * index // len(review), None,
@@ -159,6 +179,8 @@ def scan(source, duration, has_audio, directory, advance, previous=None):
         "coverage": {
             "ranges": [window["covered_ms"] for window in indexed], "window_count": len(indexed),
             "overlap_ms": OVERLAP_MS * 2, "word_count": len(words), "language": checkpoint["language"],
+            "event_leads": [{"time_ms": t, "cue": cue, "start_ms": max(0,t-12000), "end_ms": min(duration,t+15000)}
+                            for t,cue,_ in events],
             "visual_samples": len(visual), "audio_samples": len(audio),
         },
         "transcript": {"format": "start_ms,end_ms,text", "words": words},

@@ -92,7 +92,7 @@ export default function ExportSettings({
         <label className="highlight-count">
           Framing
           <select form="render-form" name="frame" defaultValue="auto">
-            <option value="auto">Follow main action</option>
+            <option value="auto">Automatic shot layout</option>
             <option value="fit">Keep full frame</option>
           </select>
         </label>

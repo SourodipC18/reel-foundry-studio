@@ -11,7 +11,7 @@ FFPROBE = os.environ.get("FFPROBE", "ffprobe")
 
 
 def inspect(path, input_formats=None):
-    fields = "format=duration,size:stream=codec_type,codec_name,pix_fmt,width,height,avg_frame_rate,duration:stream_disposition=attached_pic"
+    fields = "format=duration,size:stream=codec_type,codec_name,pix_fmt,width,height,avg_frame_rate,duration:stream_disposition=attached_pic:stream_side_data_list:stream_tags=rotate"
     options = ["-protocol_whitelist", "file,pipe", "-format_whitelist", input_formats] if input_formats else []
     result = subprocess.check_output([FFPROBE, "-v", "error", "-of", "json",
                                       "-show_entries", fields, *options, str(path)], timeout=30)
