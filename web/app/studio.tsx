@@ -2,11 +2,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createClient, type User } from "@supabase/supabase-js";
 
-import Highlights, { type Analysis } from "./highlights";
+import Highlights, { analysisActivity, type Analysis } from "./highlights";
 
 import ManagedResults from "./managed-results";
 import ExportSettings from "./export-settings";
-import ReelExports, { type Reel } from "./reel-exports";
+import ReelExports, { renderActivity, type Reel } from "./reel-exports";
 
 type Job = {
   managed_batches: {project_id:string|null; detail:string|null} | null;
@@ -59,11 +59,12 @@ function generationStatus(job: Job, analysis: Analysis | undefined, reels: Reel[
   if (job.managed_batches) return job.managed_batches.detail || "Your managed batch is available in this project.";
   if (job.status === "unavailable") return job.detail || "No matching footage was found for this link.";
   if (job.status === "failed") return job.detail || "Source processing failed. You can retry from the project.";
-  if (job.status !== "ready") return stages[job.status] || job.status;
+  if (job.status === "acquiring" && !job.video_id) return "Reading the uploaded video";
+  if (job.status !== "ready") return job.detail || stages[job.status] || job.status;
   if (analysis?.status === "failed" || analysis?.status === "cancelled")
     return analysis.detail || ("Highlight analysis " + analysis.status + ".");
   if (analysis?.status !== "ready")
-    return "Finding highlights" + (analysis?.progress ? " · " + analysis.progress + "%" : "…");
+    return analysisActivity(analysis);
   const count = job.reel_count ?? 0;
   const total = Math.min(count, analysis.candidates?.length ?? 0);
   const batch = reels.filter(r => r.job_id === job.id && r.position <= count);
@@ -72,7 +73,8 @@ function generationStatus(job: Job, analysis: Analysis | undefined, reels: Reel[
   if (ready === total) return ready + (ready === 1 ? " Reel is" : " Reels are") + " ready to play and download.";
   if (batch.some(r => r.status === "cancelled")) return "Batch cancelled. " + ready + " of " + total + " Reels ready.";
   if (batch.some(r => r.status === "failed")) return ready + " of " + total + " ready. Open the project to retry failed Reels.";
-  return "Rendering Reels · " + ready + " of " + total + " ready.";
+  const rendering = batch.find(r => r.status === "rendering");
+  return (rendering ? renderActivity(rendering) : "Queued for rendering") + " · " + ready + " of " + total + " ready.";
 }
 
 export default function Studio({
@@ -186,6 +188,10 @@ export default function Studio({
           const selected = await db!.from("render_jobs").select(columns).eq("id", submission.id).maybeSingle();
           if (!alive) return;
           if (selected.data) rows.unshift(selected.data);
+          else if (!selected.error) {
+            setSubmission(null);
+            try { sessionStorage.removeItem("reel-foundry:last-job:" + user!.id); } catch {}
+          }
         }
         setObserved(submission);
         setJobs(rows.map((job) => ({...job, managed_batches: Array.isArray(job.managed_batches)
@@ -525,11 +531,11 @@ export default function Studio({
                 <div className="row">
                   <div>
                     <span className="status">
-                      {job.managed_batches ? "Managed batch" : stages[job.status] || job.status}
+                      {job.reel_count ? generationStatus(job, analysis, batch) : stages[job.status] || job.status}
                     </span>
                     <h3>{job.title || job.video_id}</h3>
                     <p>
-                      {job.creator || "YouTube"} ·{" "}
+                      {job.creator || (job.video_id ? "YouTube" : "Video upload")} ·{" "}
                       {new Date(job.created_at).toLocaleDateString()}
                     </p>
                   </div>

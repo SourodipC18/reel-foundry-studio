@@ -233,10 +233,10 @@ def process_analysis(db, job):
             has_audio = any(stream["codec_type"] == "audio" for stream in info["streams"])
             started = time.monotonic()
 
-            def advance(stage, progress, checkpoint):
+            def advance(stage, progress, checkpoint, detail):
                 check()
                 snapshot = {"checkpoint": checkpoint} if checkpoint is not None else {}
-                db.update(job, status=stage, progress=progress, **snapshot)
+                db.update(job, status=stage, progress=progress, detail=detail, **snapshot)
 
             result = scan(source, duration, has_audio, directory, advance, job["checkpoint"])
             check()
@@ -319,6 +319,7 @@ def process_reel(db, job, folder):
                 if srt:
                     objects[srt] = (dest/"captions.srt").stat().st_size
                 db.reserve(objects)
+                db.update(job,progress=98)
                 db.put(mp4,(dest/"reel.mp4").read_bytes(),"video/mp4")
                 if srt:
                     db.put(srt,(dest/"captions.srt").read_bytes(),"text/plain")

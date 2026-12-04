@@ -95,6 +95,11 @@ def obtain_model():
                         local_files_only=True)
 
 
+def stamp(ms):
+    minutes, seconds = divmod(ms // 1000, 60)
+    return f"{minutes}:{seconds:02d}"
+
+
 def scan(source, duration, has_audio, directory, advance, previous=None):
     windows = spans(duration)
     checkpoint = previous if previous and previous.get("version") == WORDS_VERSION else {
@@ -104,7 +109,8 @@ def scan(source, duration, has_audio, directory, advance, previous=None):
     for index in range(len(checkpoint["windows"]), len(windows)):
         start, end, core_start, core_end = windows[index]
         visuals = directory / "scan.raw"
-        advance("scanning", 10 + 80 * index // len(windows), None)
+        section = f"section {index + 1} of {len(windows)} ({stamp(core_start)}–{stamp(core_end)} of {stamp(duration)})"
+        advance("scanning", 10 + 80 * index // len(windows), None, f"Scanning {section}.")
         motion = [p for p in visual_signal(source, visuals, start, end)
                   if core_start <= p[0] < core_end]
         words, energy = [], []
@@ -114,7 +120,7 @@ def scan(source, duration, has_audio, directory, advance, previous=None):
                                         "-c:a", "pcm_s16le"], audio)
             energy = [p for p in audio_signal(audio, start) if core_start <= p[0] < core_end]
             if any(p[1] > -54 for p in energy):
-                advance("transcribing", 10 + 80 * index // len(windows), None)
+                advance("transcribing", 10 + 80 * index // len(windows), None, f"Transcribing {section}.")
                 if model is None:
                     model = obtain_model()
                 words, language = timed_words(model, audio, start, core_start, core_end,
@@ -125,9 +131,9 @@ def scan(source, duration, has_audio, directory, advance, previous=None):
             "context_ms": [start, end], "covered_ms": [core_start, core_end],
             "words": words, "audio": energy, "visual": motion,
         })
-        advance("scanning", 10 + 80 * (index + 1) // len(windows), checkpoint)
+        advance("scanning", 10 + 80 * (index + 1) // len(windows), checkpoint, f"Scanned through {stamp(core_end)} of {stamp(duration)}.")
 
-    advance("ranking", 92, None)
+    advance("ranking", 92, None, "Comparing highlight candidates across the full video.")
     indexed = checkpoint["windows"]
     words = []
     for window in indexed:
@@ -140,7 +146,10 @@ def scan(source, duration, has_audio, directory, advance, previous=None):
     visual = [point for window in indexed for point in window["visual"]]
     candidates = rank(duration, words, audio, visual)
     wider = rank(duration, words, audio, visual, wider=True)
-    for candidate in candidates[:10] + wider[:5]:
+    review = candidates[:10] + wider[:5]
+    for index, candidate in enumerate(review):
+        advance("ranking", 92 + 7 * index // len(review), None,
+                f"Checking movement in candidate {index + 1} of {len(review)}.")
         start, end = candidate["start_ms"], candidate["end_ms"]
         detailed = visual_signal(source, directory / "detail.raw", start, end, fps=6, width=144)
         candidate["reviewed_frames"] = len(detailed) + bool(detailed)
@@ -169,7 +178,7 @@ def main():
     duration = round(float(info["format"]["duration"]) * 1000)
     with tempfile.TemporaryDirectory() as directory:
         result = scan(args.input, duration, any(s["codec_type"] == "audio" for s in info["streams"]),
-                      Path(directory), lambda stage, progress, _: print(stage, progress, flush=True))
+                      Path(directory), lambda stage, progress, _, detail: print(stage, detail, flush=True))
     args.output.write_text(json.dumps(result, ensure_ascii=False))
 
 

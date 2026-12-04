@@ -38,6 +38,11 @@ const stages: Record<string, string> = {
   ranking: "Ranking distinct moments",
 };
 
+export function analysisActivity(analysis?: Analysis) {
+  if (!analysis) return "Waiting for highlight analysis";
+  return analysis.detail || stages[analysis.status] || "Checking analysis status";
+}
+
 function clock(ms: number) {
   const second = Math.floor(ms / 1000);
   return [Math.floor(second / 60), second % 60]
@@ -96,12 +101,7 @@ export default function Highlights({
   if (analysis.status !== "ready")
     return (
       <div className="highlight-list" role="status">
-        <span>{stages[analysis.status]}</span>
-        <progress
-          value={analysis.progress}
-          max={100}
-          aria-label="Analysis progress"
-        />
+        <span>{analysisActivity(analysis)}</span>
       </div>
     );
 

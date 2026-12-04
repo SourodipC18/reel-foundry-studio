@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import Editor from "./editor";
 import { downloadBatch } from "./editor-media";
-import type { Analysis } from "./highlights";
+import { analysisActivity, type Analysis } from "./highlights";
 
 export type Reel = {
   reel_id: string;
@@ -19,6 +19,12 @@ export type Reel = {
   export_key: string | null;
   subtitle_key: string | null;
 };
+
+export function renderActivity(reel: Reel) {
+  if (reel.progress >= 98) return "Saving Reel " + reel.position;
+  if (!reel.progress) return "Preparing Reel " + reel.position;
+  return "Rendering Reel " + reel.position + " · " + reel.progress + "%";
+}
 
 type Props = {
   db: SupabaseClient;
@@ -79,7 +85,7 @@ export default function ReelExports({
           ? " Batch cancelled. Finished Reels are available below."
           : analysis?.status === "failed"
           ? " Analysis failed. Submit the link again to retry."
-          : analysis?.status !== "ready" && " Finding highlights…"}
+          : analysis?.status !== "ready" && " " + analysisActivity(analysis)}
         {total < requested && " This source yielded fewer distinct moments."}
       </p>
       {!!ready && (
@@ -179,7 +185,7 @@ export default function ReelExports({
                     {reel.status === "failed"
                       ? "Render failed."
                       : reel.status === "rendering"
-                        ? "Rendering " + reel.progress + "%"
+                        ? renderActivity(reel)
                         : reel.status === "cancelled" ? "Cancelled" : "Queued"}
                   </p>
                   {reel.status === "rendering" && (
