@@ -1,0 +1,98 @@
+{
+  "lecture": {
+    "old": {
+      "reference_moments": 3,
+      "complete_in_top_five": 0,
+      "complete_in_shortlist": 0,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 0
+    },
+    "v2": {
+      "reference_moments": 3,
+      "complete_in_top_five": 0,
+      "complete_in_shortlist": 2,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 164
+    }
+  },
+  "jLZtwPaUUMs": {
+    "old": {
+      "reference_moments": 1,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 0
+    },
+    "v2": {
+      "reference_moments": 1,
+      "complete_in_top_five": 0,
+      "complete_in_shortlist": 0,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 4
+    }
+  },
+  "reaction": {
+    "old": {
+      "reference_moments": 1,
+      "complete_in_top_five": 0,
+      "complete_in_shortlist": 0,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 0
+    },
+    "v2": {
+      "reference_moments": 1,
+      "complete_in_top_five": 0,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 2
+    }
+  },
+  "dvd": {
+    "old": {
+      "reference_moments": 1,
+      "complete_in_top_five": 0,
+      "complete_in_shortlist": 0,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 0
+    },
+    "v2": {
+      "reference_moments": 1,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 1
+    }
+  },
+  "dEke0jIdNew": {
+    "old": {
+      "reference_moments": 1,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 0
+    },
+    "v2": {
+      "reference_moments": 1,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 1,
+      "event_leads": 3
+    }
+  },
+  "cartoon": {
+    "old": {
+      "reference_moments": 1,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 0
+    },
+    "v2": {
+      "reference_moments": 1,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 3
+    }
+  }
+}

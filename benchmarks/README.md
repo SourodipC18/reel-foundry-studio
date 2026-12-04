@@ -12,6 +12,8 @@ Run the old and new analysis workers on identical inputs. Save their JSON result
 
 A hit requires a single window to cover the full reference interval. The pool includes the existing ranked windows and the new event leads with surrounding context. A larger pool can increase recall and include extra filler. The score does not measure popularity. See [per-source results](comparison.json).
 
+A second [release-model comparison](release-comparison.json) ran the same six inputs with Whisper small and the deployed discovery settings. The pool contained 6/8 complete moments, with 3/8 in the top five. There were 1 top-five clips matching a marked ordinary interval without a complete reference moment. The full 47:41 lecture completed all 24 analysis sections. The exact-source framing comparison also tests an inset surrounded by textured clothing, hair, and text.
+
 Local render checks covered a side-by-side fixture, an inset cartoon next to its host, wide gameplay, an editor panel override, a stacked gameplay preset, and a silent two-shot source that switches layouts. The multi-shot result retained both video and audio streams and matched the selected duration within 0.15 s.
 
 A separate CPU comparison used two short synthesized Hindi and Hinglish passages with the same decoding settings. Tiny used 5.8 s and peaked at 418 MiB. Small used 14.0 s and peaked at 725 MiB on the same Mac. Small preserved more of the original Hindi and rendered it in Devanagari, with several transcription errors still present. These are local sample measurements. The production image uses multilingual small. Live GPT inference requires separately configured API access.

@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import numpy as np
 from discovery import proposals, semantic_proposals
-from framing import active_box, local_layout, validate_box, visual_layout
+from framing import active_box, inset_layout, local_layout, validate_box, visual_layout
 from ranking import rank
 
 
@@ -42,6 +42,17 @@ class EnginePhaseTests(unittest.TestCase):
         self.assertGreater(layout[1][1], 0.18)
         self.assertLess(layout[1][3], 0.85)
         self.assertEqual(active_box(np.zeros((2, 54, 96), dtype=np.uint8)), (0, 0, 1, 1))
+
+    def test_inset_survives_clutter_next_to_a_host(self):
+        frames = np.full((5, 180, 320, 3), 110, np.uint8)
+        for x in range(3, 150, 6):
+            frames[:, 58:94, x:x+2] = 220
+        frames[:, 100:, 160:285] = 35
+        faces = [[(70, 18, 30, 30)]] * len(frames)
+        layout = inset_layout(frames, faces)
+        self.assertEqual(layout[0], "stack")
+        self.assertAlmostEqual(layout[1][0], .5, places=2)
+        self.assertAlmostEqual(layout[1][1], 100/180, places=2)
 
     def test_model_regions_checked_before_render(self):
         self.assertIsNone(validate_box([0, 0, 2, 0.8]))

@@ -116,15 +116,16 @@ def inset_layout(sample, faces):
     xs = np.flatnonzero(vertical.sum(axis=0) > 0.16 * h) + 1
     ys = np.flatnonzero(horizontal.sum(axis=1) > 0.19 * w) + 1
 
-    def edges(values, limit):
+    def edges(values, mask, limit):
         bands = np.split(values, np.flatnonzero(np.diff(values) > 1) + 1) if len(values) else []
-        return sorted({0, limit, *(int(np.median(band)) for band in bands)})
+        # Prefer straight, continuous panel boundaries over scattered edges in hair or text.
+        kernel = np.ones((max(3, mask.shape[0] // 12), 1), np.uint8)
+        straight = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, kernel).sum(axis=0)
+        peaks = [int(band[np.argmax(straight[band - 1])]) for band in bands]
+        strongest = sorted(peaks, key=lambda p: straight[p - 1], reverse=True)[:14]
+        return sorted({0, limit, *strongest})
 
-    # A dense grid of strong lines is usually a chart. Avoid interpreting its
-    # individual cells as video panels and bound the rectangle search.
-    xs, ys = edges(xs, w), edges(ys, h)
-    if len(xs) > 16 or len(ys) > 16:
-        return None
+    xs, ys = edges(xs, vertical, w), edges(ys, horizontal.T, h)
     best = None
     for x in xs:
         for r in xs:
