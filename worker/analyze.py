@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from ranking import rank
+from editorial import choose_distinct, editorial_pool, review_shortlist
 from discovery import AudioEvents, proposals, semantic_proposals
 from gpt_review import enabled
 
@@ -164,23 +165,19 @@ def scan(source, duration, has_audio, directory, advance, previous=None):
     audio = [point for window in indexed for point in window["audio"]]
     visual = [point for window in indexed for point in window["visual"]]
     events = sorted(event for window in indexed for event in window["events"])
-    candidates = rank(duration, words, audio, visual, events=events)
-    wider = rank(duration, words, audio, visual, wider=True, events=events)
-    review = candidates[:10] + wider[:5]
-    for index, candidate in enumerate(review):
-        advance("ranking", 92 + 7 * index // len(review), None,
-                f"Checking movement in candidate {index + 1} of {len(review)}.")
-        start, end = candidate["start_ms"], candidate["end_ms"]
-        detailed = visual_signal(source, directory / "detail.raw", start, end, fps=6, width=144)
-        candidate["reviewed_frames"] = len(detailed) + bool(detailed)
-        candidate["motion_peaks"] = sum(point[1] >= 12 for point in detailed)
+    leads = [{"time_ms": t, "cue": cue, "start_ms": max(0,t-12000), "end_ms": min(duration,t+15000)}
+             for t,cue,_ in events]
+    candidates = review_shortlist(source, duration, words,
+                                  editorial_pool(duration, words, rank(duration, words, audio, visual, events=events), leads),
+                                  leads, advance)
+    wider = choose_distinct(editorial_pool(duration, words,
+                            rank(duration, words, audio, visual, wider=True, events=events), leads, wider=True))
     return {
         "duration_ms": duration, "candidates": candidates, "wider_candidates": wider,
         "coverage": {
             "ranges": [window["covered_ms"] for window in indexed], "window_count": len(indexed),
             "overlap_ms": OVERLAP_MS * 2, "word_count": len(words), "language": checkpoint["language"],
-            "event_leads": [{"time_ms": t, "cue": cue, "start_ms": max(0,t-12000), "end_ms": min(duration,t+15000)}
-                            for t,cue,_ in events],
+            "event_leads": leads,
             "visual_samples": len(visual), "audio_samples": len(audio),
         },
         "transcript": {"format": "start_ms,end_ms,text", "words": words},

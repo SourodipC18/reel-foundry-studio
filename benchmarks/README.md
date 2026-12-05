@@ -17,3 +17,7 @@ A second [release-model comparison](release-comparison.json) ran the same six in
 Local render checks covered a side-by-side fixture, an inset cartoon next to its host, wide gameplay, an editor panel override, a stacked gameplay preset, and a silent two-shot source that switches layouts. The multi-shot result retained both video and audio streams and matched the selected duration within 0.15 s.
 
 A separate CPU comparison used two short synthesized Hindi and Hinglish passages with the same decoding settings. Tiny used 5.8 s and peaked at 418 MiB. Small used 14.0 s and peaked at 725 MiB on the same Mac. Small preserved more of the original Hindi and rendered it in Devanagari, with several transcription errors still present. These are local sample measurements. The production image uses multilingual small. Live GPT inference requires separately configured API access.
+
+## Phase 3 editorial replay
+
+The saved Phase 2 release-model analysis was replayed through the local Phase 3 editor using the same timed words, ranked windows and event cues. Complete moments in the standard top five increased from 3/8 to 5/8. One marked ordinary interval still appeared in a top-five export. This comparison checks the eight timing annotations. Human preference, generalization to additional uploads, and live GPT review need separate tests. See [per-source editorial results](editorial-comparison.json).

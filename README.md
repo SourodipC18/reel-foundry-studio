@@ -28,7 +28,7 @@ Vizard's API requires a paid account. It processes accepted work in the backgrou
 
 ## Optional GPT assistance
 
-The default worker processes media locally. Setting both `FOUNDRY_GPT_ASSIST=1` and a server-only `OPENAI_API_KEY` opts the renderer into metered OpenAI requests. GPT-6 Luna receives sampled frames and timestamped dialogue once per two-minute section. GPT-6.1 Terra can review up to two ambiguous shots per generated reel or editor section. Each call uses the Responses API with storage disabled. Invalid or unavailable responses fall back to local analysis. The timestamp benchmark and its results are in [benchmarks](benchmarks/README.md).
+The default worker processes media locally. Setting both `FOUNDRY_GPT_ASSIST=1` and a server-only `OPENAI_API_KEY` opts the renderer into metered OpenAI requests. GPT-6 Luna receives sampled frames and timestamped dialogue once per two-minute section. GPT-6.1 Terra can review up to two ambiguous shots per generated reel or editor section. GPT-6.2 Sol reviews up to six shortlisted moments per standard batch using timestamped frames, the transcript, and local event cues. It can revise the cut or reject the moment. Each call uses the Responses API with storage disabled. Invalid or unavailable responses fall back to local analysis. The timestamp benchmark and its results are in [benchmarks](benchmarks/README.md).
 
 ## Cancel and resume a batch
 

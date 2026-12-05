@@ -1,0 +1,98 @@
+{
+  "lecture": {
+    "phase_2": {
+      "reference_moments": 3,
+      "complete_in_top_five": 0,
+      "complete_in_shortlist": 2,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 164
+    },
+    "phase_3": {
+      "reference_moments": 3,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 2,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 164
+    }
+  },
+  "jLZtwPaUUMs": {
+    "phase_2": {
+      "reference_moments": 1,
+      "complete_in_top_five": 0,
+      "complete_in_shortlist": 0,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 4
+    },
+    "phase_3": {
+      "reference_moments": 1,
+      "complete_in_top_five": 0,
+      "complete_in_shortlist": 0,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 4
+    }
+  },
+  "reaction": {
+    "phase_2": {
+      "reference_moments": 1,
+      "complete_in_top_five": 0,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 2
+    },
+    "phase_3": {
+      "reference_moments": 1,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 2
+    }
+  },
+  "dvd": {
+    "phase_2": {
+      "reference_moments": 1,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 1
+    },
+    "phase_3": {
+      "reference_moments": 1,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 1
+    }
+  },
+  "dEke0jIdNew": {
+    "phase_2": {
+      "reference_moments": 1,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 1,
+      "event_leads": 3
+    },
+    "phase_3": {
+      "reference_moments": 1,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 1,
+      "event_leads": 3
+    }
+  },
+  "cartoon": {
+    "phase_2": {
+      "reference_moments": 1,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 3
+    },
+    "phase_3": {
+      "reference_moments": 1,
+      "complete_in_top_five": 1,
+      "complete_in_shortlist": 1,
+      "top_five_with_only_marked_filler": 0,
+      "event_leads": 3
+    }
+  }
+}
