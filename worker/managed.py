@@ -60,7 +60,7 @@ def submit_if_enabled(db, job):
     api_key = os.getenv("VIZARD_API_KEY")
     limit = os.getenv("VIZARD_DAILY_MINUTES", "0")
     if not job.get("allow_vizard") or not api_key or not limit.isdecimal() or int(limit) <= 0:
-        return "Found the YouTube video, but no matching full-length file in the connected libraries. Reels need access to the footage."
+        return None
     key = job["video_id"]
     parser = DurationMetadata()
     try:

@@ -4,3 +4,5 @@ numpy==2.5.5
 ctranslate2==4.9.1
 opencv-python-headless==4.13.0.92
 ai-edge-litert==2.1.1
+
+yt-dlp[default,pin-deno]==2026.11.23

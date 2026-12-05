@@ -96,9 +96,10 @@ def process(db, job):
 
 
 def process_upload(db, job, target, check):
-    size = job["upload_bytes"]
-    keys = [f"{job['user_id']}/{job['id']}/upload/source-{i:04d}"
-            for i, _ in enumerate(range(0, size, CHUNK))]
+    attachment = job.get("source") or {}
+    size = job.get("upload_bytes") or attachment["attachment_bytes"]
+    prefix = attachment.get("attachment_prefix") or f"{job['user_id']}/{job['id']}/upload/"
+    keys = [f"{prefix}source-{i:04d}" for i, _ in enumerate(range(0, size, CHUNK))]
     digest = hashlib.sha256()
     remaining = size
     with target.open("wb") as file:
@@ -119,31 +120,58 @@ def process_upload(db, job, target, check):
         db.update(job, status="rendering", detail="Preparing the video for browser playback.")
         converted = target.with_name("normalized.mp4")
         probe = normalize(target, converted, duration)
-        size = converted.stat().st_size
-        with converted.open("rb") as file:
-            checksum = hashlib.file_digest(file, "sha256").hexdigest()
-        prefix = f"{job['user_id']}/{job['id']}/normalized-{checksum}"
-        objects = {f"{prefix}/source-{i:04d}": min(CHUNK, size-offset)
-                   for i, offset in enumerate(range(0, size, CHUNK))}
-        check()
-        db.update(job, status="saving", detail=None)
-        db.reserve(objects)
-        with converted.open("rb") as file:
-            for key, length in objects.items():
-                check()
-                db.put(key, file.read(length), "application/octet-stream")
-        keys = list(objects)
+        keys, size, checksum = store_source(db, job, converted, check)
     check()
-    db.update(job, status="ready", creator="Video upload", detail=None,
-              source={"parts": keys, "bytes": size, "sha256": checksum,
+    creator = job.get("creator") if job.get("video_id") else None
+    db.update(job, status="ready", creator=creator or "Video upload", detail=None,
+              source={**attachment, "parts": keys, "bytes": size, "sha256": checksum,
                       "source_probe": probe, "attribution": "Owner-provided video"}, lease=None)
 
+
+def store_source(db, job, path, check):
+    size = path.stat().st_size
+    with path.open("rb") as file:
+        checksum = hashlib.file_digest(file, "sha256").hexdigest()
+    prefix = f"{job['user_id']}/{job['id']}/normalized-{checksum}"
+    objects = {f"{prefix}/source-{i:04d}": min(CHUNK, size-offset)
+               for i, offset in enumerate(range(0, size, CHUNK))}
+    check()
+    db.update(job, status="saving", detail="Saving the playable source.")
+    db.reserve(objects)
+    with path.open("rb") as file:
+        for key, length in objects.items():
+            check()
+            db.put(key, file.read(length), "application/octet-stream")
+    return list(objects), size, checksum
+
+
+def import_youtube(db, job, folder, meta, check):
+    from youtube_source import SourceUnavailable, download
+    from managed import submit_if_enabled
+
+    def report(message):
+        check()
+        db.update(job, detail=message)
+
+    try:
+        path, probe, meta = download(job["video_id"], folder, report)
+    except SourceUnavailable as exc:
+        check()
+        detail = submit_if_enabled(db, job) or (str(exc) + " Attach a video file to this project to continue.")
+        db.update(job, **meta, status="unavailable", detail=detail, lease=None)
+        return
+    keys, size, checksum = store_source(db, job, path, check)
+    check()
+    watch = "https://www.youtube.com/watch?v=" + job["video_id"]
+    db.update(job, **meta, status="ready", detail=None, lease=None,
+              source={"parts": keys, "bytes": size, "sha256": checksum, "source_probe": probe,
+                      "catalog": "YouTube", "watch_url": watch, "attribution": meta["creator"] + " | " + watch})
 
 
 def process_render(db, job, check):
     try:
         with tempfile.TemporaryDirectory() as temp:
-            if job.get("upload_bytes"):
+            if job.get("upload_bytes") or (job.get("source") or {}).get("attachment_bytes"):
                 process_upload(db, job, Path(temp) / "source.mp4", check)
                 return
             folder = Path(temp) / "source"
@@ -153,19 +181,19 @@ def process_render(db, job, check):
             connection = json.loads(env.get("WORKSPACE_CATALOGS", "{}")).get(job["user_id"])
             if connection:
                 env["CREATOR_CATALOGS"] = connection
-            result = subprocess.run([sys.executable, str(PHASE0/"acquire.py"),
-                "https://youtu.be/"+job["video_id"], "--run", str(folder)], env=env,
-                stdout=subprocess.DEVNULL, timeout=1800)
+            try:
+                result = subprocess.run([sys.executable, str(PHASE0/"acquire.py"),
+                    "https://youtu.be/"+job["video_id"], "--run", str(folder)], env=env,
+                    stdout=subprocess.DEVNULL, timeout=1800)
+                receipt = json.loads((folder/"acquisition.json").read_text())
+                acquired = result.returncode == 0
+            except subprocess.TimeoutExpired:
+                receipt, acquired = {}, False
             check()
-            receipt = json.loads((folder/"acquisition.json").read_text())
             meta = {"title":receipt.get("title"), "creator":receipt.get("creator")}
-            if result.returncode == 2:
-                from managed import submit_if_enabled
-                detail = submit_if_enabled(db, job)
-                db.update(job, **meta, status="unavailable", detail=detail, lease=None)
+            if not acquired:
+                import_youtube(db, job, Path(temp), meta, check)
                 return
-            if result.returncode:
-                raise ValueError("Source acquisition failed. Verify the publisher is available, then retry.")
             source = folder/"source.mp4"
             duration = float(inspect(source)["format"]["duration"])
             if not 15 <= duration <= 7201:

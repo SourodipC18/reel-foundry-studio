@@ -98,6 +98,7 @@ export default function Studio({
   const [statusError, setStatusError] = useState("");
   const [generateError, setGenerateError] = useState("");
   const [sourceMode, setSourceMode] = useState<"youtube" | "upload">("youtube");
+  const [attachment, setAttachment] = useState<Job | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -232,6 +233,12 @@ export default function Studio({
       clearTimeout(timer);
     };
   }, [db, user?.id, version, submission]);
+  function attachVideo(job: Job) {
+    setAttachment(job);
+    setSourceMode("upload");
+    setGenerateError("");
+    document.getElementById("render-form")?.scrollIntoView({block: "center"});
+  }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!db || busy) return;
@@ -260,29 +267,34 @@ export default function Studio({
           if (!(file instanceof File) || !/\.(mp4|mov|m4v|webm|mkv|avi|mts|m2ts|ts|mpg|mpeg)$/i.test(file.name) || !file.size || file.size > 256 * 1024 * 1024)
             throw Error("Choose an MP4, MOV, WebM, MKV, AVI or MPEG video up to 256 MiB.");
           if (data.get("source-permission") !== "on") throw Error("Confirm you have permission to clip this video.");
-          jobId = crypto.randomUUID();
+          jobId = attachment?.id ?? crypto.randomUUID();
           setUploadProgress(0);
-          const start = await db.rpc("begin_source_upload", {
-            p_id: jobId, p_title: file.name.slice(0, 150), p_bytes: file.size, p_count: count,
-          });
+          const start = attachment
+            ? await db.rpc("begin_source_attachment", {p_job: jobId, p_bytes: file.size})
+            : await db.rpc("begin_source_upload", {
+                p_id: jobId, p_title: file.name.slice(0, 150), p_bytes: file.size, p_count: count,
+              });
           if (start.error) throw Error(start.error.message);
+          const prefix = attachment ? `attachments/${start.data}` : "upload";
           const chunkSize = 16 * 1024 * 1024;
           for (let offset = 0; offset < file.size; offset += chunkSize) {
             const index = String(offset / chunkSize).padStart(4, "0");
             const part = file.slice(offset, offset + chunkSize);
             const uploaded = await db.storage.from("foundry-media").upload(
-              `${user.id}/${jobId}/upload/source-${index}`, part,
+              `${user.id}/${jobId}/${prefix}/source-${index}`, part,
               {contentType: "application/octet-stream"},
             );
             if (uploaded.error) {
-              await db.rpc("abandon_source_upload", {p_id: jobId});
+              if (!attachment) await db.rpc("abandon_source_upload", {p_id: jobId});
               throw Error("Video upload interrupted. " + uploaded.error.message + " Select the file and try again.");
             }
             setUploadProgress(Math.floor((offset + part.size) * 100 / file.size));
           }
-          const queued = await db.rpc("finish_source_upload", {p_id: jobId, ...settings});
+          const queued = attachment
+            ? await db.rpc("finish_source_attachment", {p_job: jobId, p_attempt: start.data})
+            : await db.rpc("finish_source_upload", {p_id: jobId, ...settings});
           if (queued.error) {
-            await db.rpc("abandon_source_upload", {p_id: jobId});
+            if (!attachment) await db.rpc("abandon_source_upload", {p_id: jobId});
             throw Error(queued.error.message);
           }
         } else {
@@ -297,6 +309,7 @@ export default function Studio({
           if (typeof queued !== "string") throw Error("The studio did not return a project. Please try again.");
           jobId = queued;
         }
+        setAttachment(null);
         setSubmission({id: jobId});
         try { sessionStorage.setItem("reel-foundry:last-job:" + user.id, jobId); } catch {}
       }
@@ -464,6 +477,7 @@ export default function Studio({
               <label>
                 Source
                 <select value={sourceMode} disabled={busy} onChange={(event) => {
+                  setAttachment(null);
                   setSourceMode(event.target.value === "upload" ? "upload" : "youtube");
                   setGenerateError("");
                 }}>
@@ -476,22 +490,24 @@ export default function Studio({
                 <input type="text" inputMode="url" autoCapitalize="none" spellCheck={false}
                   name="url" placeholder="https://youtu.be/…" required />
               </label> : <>
+                {attachment && <p>Attach footage to <strong>{attachment.title || attachment.video_id}</strong>. Your Reel count and export settings are saved.{" "}
+                  <button type="button" className="quiet" disabled={busy} onClick={() => setAttachment(null)}>Use a new project instead</button></p>}
                 <label>Video file (up to 256 MiB)
                   <input type="file" name="source-file" accept=".mp4,.mov,.m4v,.webm,.mkv,.avi,.mts,.m2ts,.ts,.mpg,.mpeg" required disabled={busy} />
                 </label>
                 <label><input type="checkbox" name="source-permission" required /> I have permission to clip this video.</label>
               </>}
-              <label className="highlight-count">
+              {!attachment && <label className="highlight-count">
                 Reels
                 <select name="count" defaultValue="8">
                   {[5, 6, 7, 8, 9, 10].map((n) => (
                     <option key={n}>{n}</option>
                   ))}
                 </select>
-              </label>
+              </label>}
               {managedEnabled && sourceMode === "youtube" && <label><input type="checkbox" name="fallback"/> Use Vizard minutes if the free source search finds no footage. Managed clips use Vizard’s editor.</label>}
               <button disabled={busy}>
-                {busy ? "Submitting…" : "Generate Reels"}
+                {busy ? "Submitting…" : attachment ? "Attach and generate Reels" : "Generate Reels"}
               </button>
             </form>
             {uploadProgress !== null ? <p className="message" role="status">Uploading video · {uploadProgress}%</p> : generateError ? <p className="message" role="alert">{generateError}</p> : submission && (
@@ -502,12 +518,12 @@ export default function Studio({
                 </> : "Request received. Checking your project…"}</p>
                 {statusError && <p role="status">{statusError}</p>}
                 {submittedJob && <a href={"#project-"+submittedJob.id}>Open this project</a>}
-                {submittedJob?.status === "unavailable" && sourceMode === "youtube" &&
-                  <button type="button" className="quiet" disabled={busy} onClick={() => setSourceMode("upload")}>Upload the video</button>}
+                {submittedJob?.status === "unavailable" && !submittedJob.managed_batches && sourceMode === "youtube" &&
+                  <button type="button" className="quiet" disabled={busy} onClick={() => attachVideo(submittedJob)}>Attach video to this project</button>}
                 {availableProject && <a href={"#project-"+availableProject.id}>Open a project with finished Reels</a>}
               </div>
             )}
-            {db && <ExportSettings key={user.id} db={db} userId={user.id} />}
+            {db && !attachment && <ExportSettings key={user.id} db={db} userId={user.id} />}
           </div>
           {usage && <details className="coverage">
             <summary>Studio usage</summary>
@@ -582,6 +598,8 @@ export default function Studio({
                     Retry source
                   </button>
                 )}
+                {job.video_id && !job.managed_batches && ["failed", "unavailable"].includes(job.status) &&
+                  <button className="quiet" disabled={busy} onClick={() => attachVideo(job)}>Attach video file</button>}
                 {!active && job.status !== "uploading" && !job.managed_batches &&
                   <button className="quiet" type="button" disabled={busy} onClick={() => void removeProject(job)}>Remove project</button>}
                 {player?.id === job.id && (
