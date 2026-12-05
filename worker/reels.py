@@ -57,7 +57,7 @@ PlayResY: 1920
 ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
-Style: Bold,DejaVu Sans,64,&H00FFFFFF,&H00FFFFFF,&H00111111,&H78000000,-1,0,0,0,100,100,0,0,1,5,1,2,84,84,310,1
+Style: Bold,DejaVu Sans,82,&H00FFFFFF,&H00FFFFFF,&H00111111,&H78000000,-1,0,0,0,100,100,0,0,1,6,2,2,86,86,310,1
 [Events]
 Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 """
@@ -82,14 +82,14 @@ def caption_script(words, start, end, caption_y=None, *, bold=False):
         for begin,finish in zip(edges,edges[1:]):
             if ass_time(begin)==ass_time(finish):
                 continue
-            tokens = [r"{\1c&H5EEFFF&}"+text+r"{\1c&HFFFFFF&}" if a<=begin<b else text
+            tokens = [r"{\1c&H5EEFFF&}"+text.upper()+r"{\1c&HFFFFFF&}" if a<=begin<b else text.upper()
                       for a,b,text in cue]
             lines.append(f"Dialogue: 0,{ass_time(begin)},{ass_time(finish)},Bold,,0,0,0,,{' '.join(tokens)}")
     header = ASS_HEADER if caption_y is None else ASS_HEADER.replace(",310,1",f",{round(1920*(1-caption_y/100))},1")
     if any(re.search(r"[\u0900-\u097f]", line) for line in lines):
         header = header.replace("DejaVu Sans", "Noto Sans Devanagari")
     if not bold:
-        header = header.replace(",64,", ",58,")
+        header = header.replace(",82,", ",58,")
     return header+"\n".join(lines)+"\n"
 
 
@@ -104,17 +104,8 @@ def render_reel(source, folder, candidate, words, credit, game=None, dimensions=
     settings = candidate.get("render_settings",{})
     srt = subtitles(words, start, end)
     (folder/"captions.srt").write_text(srt, encoding="utf-8")
-    safe_captions = bool(srt and settings.get("caption_auto", "caption_y" not in settings))
-    caption_band = 176 if safe_captions else 0
-    overlay = ",pad=1080:1920:0:0:color=0x141414" if caption_band else ""
-    if srt:
-        caption_y = 97 if safe_captions else settings.get("caption_y", 84)
-        ass = caption_script(words, start, end, caption_y, bold=settings.get("style") == "bold")
-        (folder/"captions.ass").write_text(ass, encoding="utf-8")
-        overlay += ",ass=captions.ass"
-    canvas = 1920 - caption_band
-    height = canvas // 2 if game else canvas
     dimensions = dimensions or (16,9)
+    height = 960 if game else 1920
     vf = (f"scale=1080:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
           f"pad=1080:{height}:(ow-iw)/2:(oh-ih)/2:color=0x101010,setsar=1")
     playlist = None
@@ -132,6 +123,18 @@ def render_reel(source, folder, candidate, words, credit, game=None, dimensions=
         pivot=float(settings.get("crop",.5))
         vf=(f"crop=w='trunc(min(iw,ih*{ratio})/2)*2':h='trunc(min(ih,iw/{ratio})/2)*2':"
             f"x='(iw-ow)*{pivot}':y='(ih-oh)/2',scale=1080:{height},setsar=1")
+    overlay = ""
+    if srt:
+        # Keep two lines inside the upper picture, including wide fitted shots.
+        picture_height = min(height, 1080 * dimensions[1] / dimensions[0])
+        if settings.get("frame") == "crop" or (settings.get("frame") == "auto" and
+                all(layout[0] != "contain" for _, _, layout in plan)):
+            picture_height = height
+        auto_y = round(((height-picture_height)/2 + min(.55*picture_height, max(180, .27*picture_height))) / 19.2)
+        caption_y = auto_y if settings.get("caption_auto", "caption_y" not in settings) else settings.get("caption_y", 35)
+        ass = caption_script(words, start, end, caption_y, bold=settings.get("style", "bold") == "bold")
+        (folder/"captions.ass").write_text(ass, encoding="utf-8")
+        overlay = ",ass=captions.ass"
     if stage:
         stage("encoding")
     command = [os.getenv("FFMPEG","ffmpeg"), "-nostdin","-v","error","-y","-ss",str(start/1000),

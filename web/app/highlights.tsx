@@ -144,7 +144,7 @@ export default function Highlights({
             setMore(false);
           }}
         >
-          <option value="default">15–60 seconds</option>
+          <option value="default">15–90 seconds</option>
           <option value="wider">8–90 seconds</option>
         </select>
       </label>

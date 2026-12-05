@@ -1,6 +1,6 @@
 import unittest
 
-from editorial import apply_review, choose_distinct, editorial_pool, protect_speech
+from editorial import complete_exchange, apply_review, choose_distinct, editorial_pool, protect_speech
 
 
 class EditorialTests(unittest.TestCase):
@@ -11,6 +11,17 @@ class EditorialTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual((result[0]["start_ms"], result[0]["end_ms"]), (11000, 45000))
         self.assertEqual(original["score"], 71)
+
+    def test_long_answer_finishes_before_the_next_question(self):
+        words = [[1000, 1700, "Why?"], [2200, 2800, "Well,"]]
+        words.extend([[i, i+500, "then"] for i in range(3000, 72000, 800)])
+        words.extend([[72300, 73000, "home."], [74900, 75600, "When?"]])
+        seed = {"start_ms": 1000, "end_ms": 32000, "payoff_ms": 17000}
+        cut = complete_exchange(seed, words, 100000, [])
+        self.assertLessEqual(cut["start_ms"], 1000)
+        self.assertGreaterEqual(cut["end_ms"], 73000)
+        self.assertLess(cut["end_ms"], 74900)
+        self.assertLessEqual(cut["end_ms"]-cut["start_ms"], 90000)
 
     def test_protect_speech_respects_review_bounds_and_keeps_complete_words(self):
         words = [[1000, 1300, "First"], [1350, 1760, "word."], [17900, 18490, "Last."]]

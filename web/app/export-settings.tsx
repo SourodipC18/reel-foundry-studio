@@ -84,9 +84,9 @@ export default function ExportSettings({
       <div className="settings-grid">
         <label className="highlight-count">
           Caption style
-          <select form="render-form" name="style" defaultValue="clean">
+          <select form="render-form" name="style" defaultValue="bold">
             <option value="clean">Clean subtitles</option>
-            <option value="bold">Bold word highlight</option>
+            <option value="bold">Bold English captions</option>
           </select>
         </label>
         <label className="highlight-count">

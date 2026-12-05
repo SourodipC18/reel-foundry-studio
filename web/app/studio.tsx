@@ -257,7 +257,7 @@ export default function Studio({
       } else {
         const count = Number(data.get("count"));
         const settings = {
-          p_style: data.get("style") || "clean",
+          p_style: data.get("style") || "bold",
           p_frame: data.get("frame") || "auto",
           p_game: data.get("game") || null,
         };

@@ -76,8 +76,8 @@ def action_reactions(words, visual, threshold):
 
 
 def rank(duration, words, audio, visual, *, wider=False, events=()):
-    minimum, maximum = (8_000, 90_000) if wider else (15_000, 60_000)
-    lengths = (10_000, 24_000, 41_000, 65_000, 84_000) if wider else (21_000, 31_000, 45_000, 54_000)
+    minimum, maximum = (8_000, 90_000) if wider else (15_000, 90_000)
+    lengths = (10_000, 24_000, 41_000, 65_000, 84_000) if wider else (21_000, 38_000, 55_000, 72_000, 86_000)
     if duration < minimum:
         return []
     starts = [w[0] for w in words]

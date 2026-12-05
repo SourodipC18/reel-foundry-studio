@@ -43,8 +43,70 @@ def protect_speech(words, start, end, lower, upper, maximum):
     return start, end
 
 
+def complete_exchange(candidate, words, duration, leads):
+    """Use a question, its answer, and a closing pause to bound a spoken scene."""
+    start, end = candidate["start_ms"], candidate["end_ms"]
+    pivot = candidate.get("payoff_ms", (start + end) // 2)
+    nearby = features(words, max(0, pivot - 90000), min(duration, pivot + 90000) + 1)
+    if len(speech_context(nearby, start, end)) < 5:
+        return candidate
+    turns = []
+    for word in nearby:
+        previous = turns[-1][-1] if turns else None
+        if previous is None or word[0] - previous[1] >= 1000 or previous[2].endswith((".", "!", "?", "।", "？", "！", "؟")):
+            turns.append([])
+        turns[-1].append(word)
+    # Anchor to the most recent setup question before the cue, or the start of
+    # the phrase intersecting the proposed opening when no question is present.
+    questions = [t for t in turns if pivot-65000 <= t[0][0] <= pivot and
+                 t[-1][1] <= pivot + 4000 and t[-1][2].endswith(("?", "？", "؟"))]
+    opening = questions[-1] if questions else next((t for t in turns if t[-1][1] >= start), None)
+    if opening is None:
+        return candidate
+    opening_index = turns.index(opening)
+    # A follow-up question can refer back to the exchange that prompted it.
+    if questions and opening_index >= 2:
+        setup, response = turns[opening_index-2:opening_index]
+        if (setup[-1][2].endswith(("?", "？", "؟")) and
+            opening[0][0] - setup[0][0] < 24000 and
+            opening[0][0] - response[-1][1] < 2000 and pivot - setup[0][0] < 65000):
+            opening = setup
+    preceding = nearby[bisect_left(nearby, opening[0][0], key=lambda w: w[0])-1] if opening is not turns[0] else None
+    start = max(0, opening[0][0] - 200, preceding[1] if preceding else 0)
+    if start > pivot:
+        return candidate
+    latest = min(duration, start + 90000)
+    reactions = [e["time_ms"] for e in leads if pivot <= e["time_ms"] <= min(end+5000, latest)
+                 and e["cue"] in ("laughter", "cheering", "applause")]
+    target = max(pivot + 1000, start + 15000, (reactions[-1]+800) if reactions else end)
+    endings = []
+    for i, t in enumerate(turns):
+        finish, text = t[-1][1], t[-1][2]
+        if questions and finish <= questions[-1][-1][1]:
+            continue
+        if text.endswith(("?", "？", "؟", ",", "…")) or text.lower().strip(".!") in {"and", "because", "but", "so", "then"}:
+            continue
+        if i+1 == len(turns) and nearby[-1] != words[-1] and not text.endswith((".", "!", "।", "！")):
+            continue
+        next_start = turns[i+1][0][0] if i+1 < len(turns) else duration
+        cut = min(duration, finish + min(900, max(0, next_start-finish)//2))
+        if start+15000 <= cut <= latest and finish >= pivot and (next_start-finish >= 550 or text.endswith((".", "!", "।", "！"))):
+            if reactions and finish <= reactions[-1] <= min(next_start, latest):
+                cut = min(next_start, latest, reactions[-1]+1200)
+            endings.append((cut, next_start-finish))
+    if not endings:
+        return None
+    # Prefer the end of the reply, allowing a later turn when the original
+    # endpoint falls inside a sentence. A longer pause marks a natural exit.
+    end, _ = min(endings, key=lambda e: abs(e[0]-target) + (10000 if e[0]<target-1500 else 0)
+                 - min(2400, max(0,e[1])))
+    excerpt = describe(words, start, end)
+    return {**candidate, "start_ms": start, "end_ms": end,
+            "title": title_for(excerpt, False), "excerpt": excerpt[:360]}
+
+
 def editorial_pool(duration, words, base, leads, *, wider=False):
-    minimum, maximum = (8000, 90000) if wider else (15000, 60000)
+    minimum, maximum = (8000, 90000) if wider else (15000, 90000)
     pool = [{**candidate, "score": round(candidate["score"] * 0.76)} for candidate in base]
     groups = []
     for lead in leads:
@@ -90,7 +152,7 @@ def editorial_pool(duration, words, base, leads, *, wider=False):
                 "excerpt": spoken[:360],
             }
         )
-    return pool
+    return [cut for item in pool if (cut := complete_exchange(item, words, duration, leads)) is not None]
 
 
 def choose_distinct(pool):
@@ -131,12 +193,12 @@ def apply_review(result, candidate, words, lower, upper):
     title, reason = result.get("title"), result.get("reason")
     if (
         not lower <= start < payoff < end <= upper
-        or not 15000 <= end - start <= 60000
+        or not 15000 <= end - start <= 90000
         or not 60 <= score <= 100
         or not all(isinstance(s, str) and s.strip() for s in (title, reason))
     ):
         return candidate
-    start, end = protect_speech(words, start, end, lower, upper, 60000)
+    start, end = protect_speech(words, start, end, lower, upper, 90000)
     return {
         **candidate,
         "start_ms": start,
@@ -172,8 +234,8 @@ def review_shortlist(source, duration, words, pool, leads, advance):
             f"Reviewing highlight {index + 1} of {len(shortlisted)} for setup and payoff.",
         )
         lower, upper = (
-            max(0, candidate["start_ms"] - 7000),
-            min(duration, candidate["end_ms"] + 7000),
+            max(0, candidate["start_ms"] - 20000),
+            min(duration, candidate["end_ms"] + 20000),
         )
         times = [lower + (upper - lower) * i // 12 for i in range(1, 12, 2)]
         frames = sample_at(source, times)
@@ -184,7 +246,7 @@ def review_shortlist(source, duration, words, pool, leads, advance):
             "Select a standalone reel only if there is a specific hook and payoff. "
             "Keep the triggering event and complete response, outcome or conclusion. "
             "Reject ordinary conversation, menus, or missing context. Cite what is actually "
-            "visible or said in the reason. Use absolute source milliseconds and 15–60 seconds. "
+            "visible or said in the reason. Use absolute source milliseconds and 15–90 seconds. "
             "Frame timestamps are ordered to match the supplied images. Keep scores 60–100.",
             {
                 "bounds_ms": [lower, upper],

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from english_captions import segment_words
 from ranking import rank
 from editorial import choose_distinct, editorial_pool, review_shortlist
 from discovery import AudioEvents, proposals, semantic_proposals
@@ -21,7 +22,7 @@ MODEL = os.environ.get("FOUNDRY_WHISPER_MODEL", "/models/foundry-small")
 FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
 WINDOW_MS = 120_000
 OVERLAP_MS = 6_000
-WORDS_VERSION = 2
+WORDS_VERSION = 3
 
 
 def spans(duration):
@@ -86,20 +87,37 @@ def audio_signal(path, start):
 
 
 def timed_words(model, path, start, core_start, core_end, duration, language):
-    with wave.open(str(path), "rb") as source:
-        pcm = np.frombuffer(source.readframes(source.getnframes()), dtype="<i2")
-    samples = pcm.astype(np.float32) / 32768
-    segments, info = model.transcribe(samples, language=language, word_timestamps=True,
-                                      vad_filter=True, beam_size=1, condition_on_previous_text=False)
+    # Bound Whisper's spectrogram and alignment memory independently of the scan
+    # window. Context overlaps, but each word belongs to exactly one core range.
     words = []
-    for segment in segments:
-        for word in segment.words or ():
-            before = max(0, start + round(word.start * 1000))
-            after = min(duration, start + round(word.end * 1000))
-            midpoint = (before + after) // 2
-            if before < after and word.word.strip() and core_start <= midpoint < core_end:
-                words.append([before, after, word.word.strip()])
-    return words, info.language
+    detected = language
+    with wave.open(str(path), "rb") as source:
+        rate = source.getframerate()
+        count = source.getnframes()
+        for first in range(0, count, 24 * rate):
+            last = min(count, first + 24 * rate)
+            left, right = max(0, first - 2 * rate), min(count, last + 2 * rate)
+            source.setpos(left)
+            pcm = np.frombuffer(source.readframes(right-left), dtype="<i2")
+            samples = pcm.astype(np.float32) / 32768
+            segments, info = model.transcribe(samples, language=language, task="translate",
+                                              word_timestamps=True, vad_filter=True, beam_size=1,
+                                              condition_on_previous_text=False)
+            offset = start + round(left * 1000 / rate)
+            low = max(core_start, start + round(first * 1000 / rate))
+            high = min(core_end, start + round(last * 1000 / rate))
+            for segment in segments:
+                tokens = [(offset+round(w.start*1000), offset+round(w.end*1000), w.word)
+                          for w in segment.words or ()]
+                left_ms = max(0, offset+round(segment.start*1000))
+                right_ms = min(duration, offset+round(segment.end*1000))
+                if not tokens:
+                    tokens = [(left_ms, right_ms, t) for t in segment.text.split()]
+                for item in segment_words(left_ms, right_ms, tokens):
+                    if low <= (item[0]+item[1])//2 < high:
+                        words.append(item)
+                        detected = info.language
+    return words, detected
 
 
 def obtain_model():
@@ -177,7 +195,7 @@ def scan(source, duration, has_audio, directory, advance, previous=None):
         "duration_ms": duration, "candidates": candidates, "wider_candidates": wider,
         "coverage": {
             "ranges": [window["covered_ms"] for window in indexed], "window_count": len(indexed),
-            "overlap_ms": OVERLAP_MS * 2, "word_count": len(words), "language": checkpoint["language"],
+            "caption_language": "en", "overlap_ms": OVERLAP_MS * 2, "word_count": len(words), "language": checkpoint["language"],
             "event_leads": leads,
             "visual_samples": len(visual), "audio_samples": len(audio),
         },

@@ -51,10 +51,10 @@ function initial(c: Context): Draft {
   return {
     sections: [[c.start_ms, c.end_ms]],
     changes: [],
-    style: c.settings.style || "clean",
+    style: c.settings.style || "bold",
     frame: c.settings.frame || "fit",
     crop: 0.5,
-    caption_y: 84,
+    caption_y: 40,
     caption_auto: true,
     volume: 1,
     game_volume: 0,
@@ -721,7 +721,7 @@ export default function Editor({
           <label>
             <input type="checkbox" checked={doc.caption_auto ?? false}
               onChange={(e) => setField("caption_auto", e.target.checked)} />
-            Keep captions below the picture
+            Place captions over the upper picture
           </label>
           {(
             [

@@ -21,7 +21,7 @@ class RankingTests(unittest.TestCase):
         clips = rank(duration, [], [], visual)
         self.assertTrue(clips)
         self.assertTrue(any(clip["start_ms"] < 685_000 < clip["end_ms"] for clip in clips))
-        self.assertTrue(all(clip["end_ms"] - clip["start_ms"] <= 60_000 for clip in clips))
+        self.assertTrue(all(clip["end_ms"] - clip["start_ms"] <= 90_000 for clip in clips))
 
     def test_quiet_action_and_complete_reaction_outrank_loud_intro(self):
         intro = "What happens when the match begins? Let's go everyone welcome to the stream this is the introduction."
