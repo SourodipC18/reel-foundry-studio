@@ -303,17 +303,29 @@ def process_reel(db, job, folder):
                     dimensions = dimensions[::-1]
                 credit = manifest.get("attribution", "") + " | Reel with timed captions"
                 previous_progress = 0
-                def report(ms):
+
+                def publish(progress):
                     nonlocal previous_progress
-                    progress = min(95, round(95*ms/(duration*1000)))
-                    if progress >= previous_progress+3:
+                    if progress > previous_progress:
                         check()
-                        db.update(job,progress=progress)
-                        previous_progress=progress
+                        db.update(job, progress=progress)
+                        previous_progress = progress
+
+                def stage(name):
+                    publish({"layouts": 5, "encoding": 10}[name])
+
+                def report(ms):
+                    progress = min(95, 10 + round(85 * ms / (duration * 1000)))
+                    if progress >= previous_progress + 3:
+                        publish(progress)
+
                 if doc:
-                    captions=render_edit(source,dest,doc,job["words"],credit,game,dimensions,report,source_has_audio=source_has_audio)
+                    captions = render_edit(source, dest, doc, job["words"], credit, game, dimensions, report,
+                                           source_has_audio=source_has_audio, stage=stage)
                 else:
-                    captions=render_reel(source,dest,job["candidate"],job["words"],credit,game,dimensions,report,source_has_audio=source_has_audio)
+                    captions = render_reel(source, dest, job["candidate"], job["words"], credit, game,
+                                           dimensions, report, source_has_audio=source_has_audio, stage=stage)
+                publish(96)
                 info = inspect(dest/"reel.mp4")
                 if abs(float(info["format"]["duration"])-duration) > .15:
                     raise ValueError("Reel duration does not match the selected passage.")
@@ -324,7 +336,7 @@ def process_reel(db, job, folder):
                 if srt:
                     objects[srt] = (dest/"captions.srt").stat().st_size
                 db.reserve(objects)
-                db.update(job,progress=98)
+                publish(98)
                 db.put(mp4,(dest/"reel.mp4").read_bytes(),"video/mp4")
                 if srt:
                     db.put(srt,(dest/"captions.srt").read_bytes(),"text/plain")

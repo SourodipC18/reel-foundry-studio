@@ -21,3 +21,7 @@ A separate CPU comparison used two short synthesized Hindi and Hinglish passages
 ## Phase 3 editorial replay
 
 The saved Phase 2 release-model analysis was replayed through the local Phase 3 editor using the same timed words, ranked windows and event cues. Complete moments in the standard top five increased from 3/8 to 5/8. One marked ordinary interval still appeared in a top-five export. This comparison checks the eight timing annotations. Human preference, generalization to additional uploads, and live GPT review need separate tests. See [per-source editorial results](editorial-comparison.json).
+
+## Final export checks
+
+The same final editor code rendered and fully decoded three local 1080 × 1920 exports. The two-cut Hindi reaction sample rendered in 3.46 s for an 8.52 s output. A 7 s gameplay cut rendered in 5.51 s and an 8 s lecture cut in 2.09 s. Each run reported layout preparation before encoding and produced editable captions. These are local short-export timings and do not estimate cloud cost. The release runs the existing CPU worker and GPT assistance requires separate API configuration.

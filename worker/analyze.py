@@ -170,6 +170,7 @@ def scan(source, duration, has_audio, directory, advance, previous=None):
     candidates = review_shortlist(source, duration, words,
                                   editorial_pool(duration, words, rank(duration, words, audio, visual, events=events), leads),
                                   leads, advance)
+    advance("ranking", 98, None, f"Selected {len(candidates)} distinct moments. Checking alternate durations.")
     wider = choose_distinct(editorial_pool(duration, words,
                             rank(duration, words, audio, visual, wider=True, events=events), leads, wider=True))
     return {

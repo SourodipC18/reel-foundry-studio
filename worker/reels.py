@@ -1,5 +1,6 @@
 """Render a portrait MP4 and speech-timed SRT from one ranked source range."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import time
@@ -66,11 +67,18 @@ def ass_time(ms):
     return timestamp(ms).replace(",",".")[:-1]
 
 
-def bold_captions(words,start,end,caption_y=None):
+def caption_script(words, start, end, caption_y=None, *, bold=False):
     lines = []
-    for cue in caption_groups(words,start,end):
+    cues = caption_groups(words, start, end)
+    for index, cue in enumerate(cues):
+        stop = min(cue[-1][1], cues[index+1][0][0]) if index+1 < len(cues) else cue[-1][1]
+        if not bold:
+            if ass_time(cue[0][0]) != ass_time(stop):
+                lines.append(f"Dialogue: 0,{ass_time(cue[0][0])},{ass_time(stop)},Bold,,0,0,0,,"
+                             + " ".join(word[2] for word in cue))
+            continue
         # Split on real word edges, including gaps. Only the spoken word lights up.
-        edges = sorted({point for begin,finish,_ in cue for point in (begin,finish)})
+        edges = sorted({point for begin,finish,_ in cue for point in (begin,finish) if point < stop} | {stop})
         for begin,finish in zip(edges,edges[1:]):
             if ass_time(begin)==ass_time(finish):
                 continue
@@ -78,30 +86,41 @@ def bold_captions(words,start,end,caption_y=None):
                       for a,b,text in cue]
             lines.append(f"Dialogue: 0,{ass_time(begin)},{ass_time(finish)},Bold,,0,0,0,,{' '.join(tokens)}")
     header = ASS_HEADER if caption_y is None else ASS_HEADER.replace(",310,1",f",{round(1920*(1-caption_y/100))},1")
+    if any(re.search(r"[\u0900-\u097f]", line) for line in lines):
+        header = header.replace("DejaVu Sans", "Noto Sans Devanagari")
+    if not bold:
+        header = header.replace(",64,", ",58,")
     return header+"\n".join(lines)+"\n"
 
 
-def render_reel(source, folder, candidate, words, credit, game=None, dimensions=None, report=None, *, source_has_audio=True):
+def bold_captions(words,start,end,caption_y=None):
+    return caption_script(words, start, end, caption_y, bold=True)
+
+
+def render_reel(source, folder, candidate, words, credit, game=None, dimensions=None, report=None, *, source_has_audio=True, stage=None):
     from framing import shot_plan, layout_filter, prepare_shots
 
     start, end = candidate["start_ms"], candidate["end_ms"]
     settings = candidate.get("render_settings",{})
     srt = subtitles(words, start, end)
     (folder/"captions.srt").write_text(srt, encoding="utf-8")
-    overlay = ""
+    safe_captions = bool(srt and settings.get("caption_auto", "caption_y" not in settings))
+    caption_band = 176 if safe_captions else 0
+    overlay = ",pad=1080:1920:0:0:color=0x141414" if caption_band else ""
     if srt:
-        if settings.get("style")=="bold":
-            (folder/"captions.ass").write_text(bold_captions(words,start,end,settings.get("caption_y")),encoding="utf-8")
-            overlay = ",ass=captions.ass"
-        else:
-            overlay = (",subtitles=captions.srt:original_size=1080x1920:force_style='"
-                       f"FontName=DejaVu Sans,FontSize=10,Bold=1,Outline=1,Shadow=0,MarginL=12,MarginR=12,MarginV={round(288*(1-settings.get('caption_y',84)/100))}'")
-    height = 960 if game else 1920
+        caption_y = 97 if safe_captions else settings.get("caption_y", 84)
+        ass = caption_script(words, start, end, caption_y, bold=settings.get("style") == "bold")
+        (folder/"captions.ass").write_text(ass, encoding="utf-8")
+        overlay += ",ass=captions.ass"
+    canvas = 1920 - caption_band
+    height = canvas // 2 if game else canvas
     dimensions = dimensions or (16,9)
     vf = (f"scale=1080:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
           f"pad=1080:{height}:(ow-iw)/2:(oh-ih)/2:color=0x101010,setsar=1")
     playlist = None
     if settings.get("frame") == "auto":
+        if stage:
+            stage("layouts")
         plan = shot_plan(source,start,end,dimensions,height,settings)
         if len(plan)==1:
             vf = layout_filter(plan[0][2],dimensions,height)
@@ -113,6 +132,8 @@ def render_reel(source, folder, candidate, words, credit, game=None, dimensions=
         pivot=float(settings.get("crop",.5))
         vf=(f"crop=w='trunc(min(iw,ih*{ratio})/2)*2':h='trunc(min(ih,iw/{ratio})/2)*2':"
             f"x='(iw-ow)*{pivot}':y='(ih-oh)/2',scale=1080:{height},setsar=1")
+    if stage:
+        stage("encoding")
     command = [os.getenv("FFMPEG","ffmpeg"), "-nostdin","-v","error","-y","-ss",str(start/1000),
                "-threads","1","-i",str(Path(source).resolve())]
     if game:
@@ -126,7 +147,8 @@ def render_reel(source, folder, candidate, words, credit, game=None, dimensions=
         video_stream = "2:v:0" if game else "1:v:0"
         command += ["-f","concat","-safe","1","-threads","1","-i",str(playlist.resolve())]
     if game:
-        bottom = "scale=1080:960:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:960:(ow-iw)/2:(oh-ih)/2,setsar=1"
+        bottom = (f"scale=1080:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+                  f"pad=1080:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
         command += ["-filter_complex_threads","1","-filter_complex",
                     f"[{video_stream}]{vf},fps=30[top];[1:V:0]{bottom},fps=30[bottom];[top][bottom]vstack=inputs=2{overlay}[out]",
                     "-map","[out]"]

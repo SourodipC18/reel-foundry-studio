@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import Editor from "./editor";
+import { exportActivity } from "./render-progress";
 import { downloadBatch } from "./editor-media";
 import { analysisActivity, type Analysis } from "./highlights";
 
@@ -21,9 +22,7 @@ export type Reel = {
 };
 
 export function renderActivity(reel: Reel) {
-  if (reel.progress >= 98) return "Saving Reel " + reel.position;
-  if (!reel.progress) return "Preparing Reel " + reel.position;
-  return "Rendering Reel " + reel.position + " · " + reel.progress + "%";
+  return exportActivity(reel.progress, "Reel " + reel.position);
 }
 
 type Props = {

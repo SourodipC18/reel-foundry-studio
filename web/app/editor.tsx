@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Reel } from "./reel-exports";
+import { exportActivity } from "./render-progress";
 import { loadSource } from "./editor-media";
 type Span = [number, number];
 type Word = [number, number, string];
@@ -15,6 +16,7 @@ type Draft = {
   panels?: "auto" | "left" | "right";
   divider?: number;
   caption_y: number;
+  caption_auto?: boolean;
   volume: number;
   game_volume: number;
   game: string | null;
@@ -53,6 +55,7 @@ function initial(c: Context): Draft {
     frame: c.settings.frame || "fit",
     crop: 0.5,
     caption_y: 84,
+    caption_auto: true,
     volume: 1,
     game_volume: 0,
     game: c.game_id,
@@ -353,10 +356,13 @@ export default function Editor({
         i === selected ? (side === 0 ? [value, v[1]] : [v[0], value]) : v,
       ),
     );
-  const setField = (k: keyof Draft, v: string | number | null) =>
+  const setField = (k: keyof Draft, v: string | number | boolean | null) =>
     change({ ...doc, [k]: v });
   const selectedRender = renders.find((r) => r.revision === rev);
   const cuts = doc.sections.reduce((s, [a, b]) => s + (b - a), 0);
+  const extension = Math.max(0, Math.min(3000, 90000 - cuts));
+  const setupStart = Math.max(0, active[0] - extension);
+  const reactionEnd = Math.min(context.duration, active[1] + extension);
   const peaks = context.peaks || [];
   const peakPath = Array.from(
     { length: Math.min(peaks.length, 500) },
@@ -490,6 +496,18 @@ export default function Editor({
             ))}
           </div>
           <div className="actions">
+            <button className="quiet" disabled={setupStart === active[0]} onClick={() => {
+              setRange(0, setupStart);
+              seek(setupStart);
+            }}>
+              Extend setup
+            </button>
+            <button className="quiet" disabled={reactionEnd === active[1]} onClick={() => {
+              setRange(1, reactionEnd);
+              seek(Math.max(active[1], reactionEnd - 1000));
+            }}>
+              Hold reaction longer
+            </button>
             <button className="quiet" onClick={() => setRange(0, cursor)}>
               Start at playhead
             </button>
@@ -700,6 +718,11 @@ export default function Editor({
               </select>
             </label>
           </div>
+          <label>
+            <input type="checkbox" checked={doc.caption_auto ?? false}
+              onChange={(e) => setField("caption_auto", e.target.checked)} />
+            Keep captions below the picture
+          </label>
           {(
             [
               ["crop", "Horizontal crop", 0, 1, 0.01],
@@ -718,6 +741,7 @@ export default function Editor({
                 value={doc[key]}
                 disabled={
                   (key === "crop" && doc.frame !== "crop") ||
+                  (key === "caption_y" && doc.caption_auto === true) ||
                   (key === "game_volume" && !doc.game)
                 }
                 onChange={(e) => setField(key, Number(e.target.value))}
@@ -757,10 +781,10 @@ export default function Editor({
             Render preview &amp; export
           </button>
           {selectedRender && (
-            <p>
-              Version {rev} · {selectedRender.status}{" "}
-              {selectedRender.status === "rendering" &&
-                selectedRender.progress + "%"}
+            <p role="status">
+              {selectedRender.status === "rendering"
+                ? exportActivity(selectedRender.progress, "version " + rev)
+                : "Version " + rev + " · " + selectedRender.status}
             </p>
           )}
           {renders
