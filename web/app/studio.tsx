@@ -6,6 +6,7 @@ import Highlights, { analysisActivity, type Analysis } from "./highlights";
 
 import ManagedResults from "./managed-results";
 import ExportSettings from "./export-settings";
+import ProgressIndicator from "./progress-indicator";
 import ReelExports, { renderActivity, type Reel } from "./reel-exports";
 
 type Job = {
@@ -55,7 +56,7 @@ function parseLink(value: string) {
   return id;
 }
 
-function generationStatus(job: Job, analysis: Analysis | undefined, reels: Reel[]) {
+function generationStatus(job: Job, analysis: Analysis | undefined, batch: Reel[]) {
   if (job.managed_batches) return job.managed_batches.detail || "Your managed batch is available in this project.";
   if (job.status === "unavailable") return job.detail || "No matching footage was found for this link.";
   if (job.status === "failed") return job.detail || "Source processing failed. You can retry from the project.";
@@ -67,14 +68,31 @@ function generationStatus(job: Job, analysis: Analysis | undefined, reels: Reel[
     return analysisActivity(analysis);
   const count = job.reel_count ?? 0;
   const total = Math.min(count, analysis.candidates?.length ?? 0);
-  const batch = reels.filter(r => r.job_id === job.id && r.position <= count);
   const ready = batch.filter(r => r.status === "ready").length;
   if (!total) return "The scan finished without finding a distinct highlight. Open the project to review the source.";
   if (ready === total) return ready + (ready === 1 ? " Reel is" : " Reels are") + " ready to play and download.";
+  const rendering = batch.find(r => r.status === "rendering");
+  if (rendering) return renderActivity(rendering) + " · " + ready + " of " + total + " ready.";
+  if (batch.some(r => r.status === "queued")) return "Queued for rendering · " + ready + " of " + total + " ready.";
   if (batch.some(r => r.status === "cancelled")) return "Batch cancelled. " + ready + " of " + total + " Reels ready.";
   if (batch.some(r => r.status === "failed")) return ready + " of " + total + " ready. Open the project to retry failed Reels.";
-  const rendering = batch.find(r => r.status === "rendering");
-  return (rendering ? renderActivity(rendering) : "Queued for rendering") + " · " + ready + " of " + total + " ready.";
+  return "Queued for rendering · " + ready + " of " + total + " ready.";
+}
+
+// null marks active work without a percentage. undefined marks an inactive display.
+function generationProgress(job: Job, analysis: Analysis | undefined, batch: Reel[]) {
+  if (job.managed_batches) return undefined;
+  if (["queued", "acquiring", "rendering", "saving"].includes(job.status)) return null;
+  if (job.status !== "ready" || !job.reel_count) return undefined;
+  if (!analysis) return null;
+  if (["failed", "cancelled"].includes(analysis.status)) return undefined;
+  if (analysis.status === "queued") return null;
+  if (analysis.status !== "ready") return analysis.progress;
+  const rendering = batch.find((reel) => reel.status === "rendering");
+  if (rendering) return rendering.progress;
+  if (batch.some((reel) => reel.status === "queued")) return null;
+  if (!batch.length && analysis.candidates?.length) return null;
+  return undefined;
 }
 
 export default function Studio({
@@ -391,6 +409,13 @@ export default function Studio({
     } else setPlayer({ id, url: data.signedUrl });
   }
   const submittedJob = submission && observed === submission ? jobs.find(job => job.id === submission.id) : null;
+  const submittedAnalysis = analyses.find((item) => item.job_id === submittedJob?.id);
+  const submittedBatch = submittedJob ? reels.filter(
+    (reel) => reel.job_id === submittedJob.id && reel.position <= (submittedJob.reel_count ?? 0),
+  ) : [];
+  const submittedProgress = submittedJob
+    ? generationProgress(submittedJob, submittedAnalysis, submittedBatch)
+    : null;
   const availableProject = submittedJob?.status === "unavailable" && jobs.find(job => job.status === "ready" &&
     reels.some(reel => reel.job_id === job.id && reel.status === "ready" && reel.position <= (job.reel_count ?? 0)));
   return (
@@ -510,12 +535,18 @@ export default function Studio({
                 {busy ? "Submitting…" : attachment ? "Attach and generate Reels" : "Generate Reels"}
               </button>
             </form>
-            {uploadProgress !== null ? <p className="message" role="status">Uploading video · {uploadProgress}%</p> : generateError ? <p className="message" role="alert">{generateError}</p> : submission && (
+            {uploadProgress !== null ? (
+              <ProgressIndicator label="Uploading video" value={uploadProgress} />
+            ) : generateError ? <p className="message" role="alert">{generateError}</p> : submission && (
               <div className="message generation-feedback">
-                <p role="status">{submittedJob ? <>
-                  <strong>{submittedJob.title || submittedJob.video_id}</strong>{" · "}
-                  {generationStatus(submittedJob, analyses.find(a => a.job_id === submittedJob.id), reels)}
-                </> : "Request received. Checking your project…"}</p>
+                {submittedJob && <p><strong>{submittedJob.title || submittedJob.video_id}</strong></p>}
+                {submittedProgress !== undefined ? (
+                  <ProgressIndicator value={submittedProgress} label={submittedJob
+                    ? generationStatus(submittedJob, submittedAnalysis, submittedBatch)
+                    : "Request received. Checking your project…"} />
+                ) : submittedJob && (
+                  <p role="status">{generationStatus(submittedJob, submittedAnalysis, submittedBatch)}</p>
+                )}
                 {statusError && <p role="status">{statusError}</p>}
                 {submittedJob && <a href={"#project-"+submittedJob.id}>Open this project</a>}
                 {submittedJob?.status === "unavailable" && !submittedJob.managed_batches && sourceMode === "youtube" &&
@@ -538,6 +569,7 @@ export default function Studio({
             jobs.map((job) => {
               const analysis = analyses.find((item) => item.job_id === job.id);
               const batch = reels.filter((r) => r.job_id === job.id && r.position <= (job.reel_count ?? 0));
+              const progress = generationProgress(job, analysis, batch);
               const cancelled = (job.status === "cancelled" && !job.detail?.startsWith("MP4 upload expired")) || analysis?.status === "cancelled" || batch.some((r) => r.status === "cancelled");
               const active = ["queued","acquiring","rendering","saving"].includes(job.status) ||
                 (job.status === "ready" && ((!analysis || !["ready","failed","cancelled"].includes(analysis.status)) ||
@@ -546,9 +578,9 @@ export default function Studio({
               <article key={job.id} id={"project-"+job.id}>
                 <div className="row">
                   <div>
-                    <span className="status">
+                    {progress === undefined && <span className="status">
                       {job.reel_count ? generationStatus(job, analysis, batch) : stages[job.status] || job.status}
-                    </span>
+                    </span>}
                     <h3>{job.title || job.video_id}</h3>
                     <p>
                       {job.creator || (job.video_id ? "YouTube" : "Video upload")} ·{" "}
@@ -577,6 +609,11 @@ export default function Studio({
                     </div>
                   )}
                 </div>
+                {progress !== undefined && (
+                  <ProgressIndicator value={progress} label={job.reel_count
+                    ? generationStatus(job, analysis, batch)
+                    : stages[job.status] || job.status} />
+                )}
                 {job.reel_count && (cancelled || active) ? <button className="quiet" disabled={busy} onClick={() => void controlBatch(job,cancelled)}>
                   {cancelled ? "Resume unfinished Reels" : "Cancel batch"}
                 </button> : null}

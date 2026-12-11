@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import ProgressIndicator from "./progress-indicator";
 
 type Candidate = {
   start_ms: number;
@@ -101,8 +102,15 @@ export default function Highlights({
 
   if (analysis.status !== "ready")
     return (
-      <div className="highlight-list" role="status">
-        <span>{analysisActivity(analysis)}</span>
+      <div className="highlight-list">
+        {analysis.status === "cancelled" ? (
+          <span role="status">{analysisActivity(analysis)}</span>
+        ) : (
+          <ProgressIndicator
+            label={analysisActivity(analysis)}
+            value={analysis.status === "queued" ? null : analysis.progress}
+          />
+        )}
       </div>
     );
 

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import Editor from "./editor";
+import ProgressIndicator from "./progress-indicator";
 import { exportActivity } from "./render-progress";
 import { downloadBatch } from "./editor-media";
 import { analysisActivity, type Analysis } from "./highlights";
@@ -178,22 +179,15 @@ export default function ReelExports({
                     </button>
                   )}
                 </div>
+              ) : reel.status === "rendering" ? (
+                <ProgressIndicator label={renderActivity(reel)} value={reel.progress} />
               ) : (
                 <div>
                   <p>
                     {reel.status === "failed"
                       ? "Render failed."
-                      : reel.status === "rendering"
-                        ? renderActivity(reel)
-                        : reel.status === "cancelled" ? "Cancelled" : "Queued"}
+                      : reel.status === "cancelled" ? "Cancelled" : "Queued"}
                   </p>
-                  {reel.status === "rendering" && (
-                    <progress
-                      aria-label={"Reel " + reel.position + " render progress"}
-                      value={reel.progress}
-                      max={100}
-                    />
-                  )}
                   {reel.status === "failed" && (
                     <button
                       className="quiet"

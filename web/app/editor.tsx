@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Reel } from "./reel-exports";
 import { exportActivity } from "./render-progress";
+import ProgressIndicator from "./progress-indicator";
 import { loadSource } from "./editor-media";
 type Span = [number, number];
 type Word = [number, number, string];
@@ -780,13 +781,16 @@ export default function Editor({
           >
             Render preview &amp; export
           </button>
-          {selectedRender && (
-            <p role="status">
-              {selectedRender.status === "rendering"
-                ? exportActivity(selectedRender.progress, "version " + rev)
-                : "Version " + rev + " · " + selectedRender.status}
-            </p>
-          )}
+          {selectedRender?.status === "rendering" ? (
+            <ProgressIndicator
+              label={exportActivity(selectedRender.progress, "version " + rev)}
+              value={selectedRender.progress}
+            />
+          ) : selectedRender?.status === "queued" ? (
+            <ProgressIndicator label={"Version " + rev + " queued"} />
+          ) : selectedRender ? (
+            <p role="status">Version {rev} · {selectedRender.status}</p>
+          ) : null}
           {renders
             .filter((r) => r.status === "ready")
             .slice(0, 3)
