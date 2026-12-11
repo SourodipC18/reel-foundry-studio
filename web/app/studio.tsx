@@ -19,10 +19,11 @@ type Job = {
   creator: string | null;
   detail: string | null;
   created_at: string;
+  updated_at: string;
   export_key: string | null;
 };
 const columns =
-  "id,video_id,status,title,creator,detail,created_at,export_key,reel_count,managed_batches(project_id,detail)";
+  "id,video_id,status,title,creator,detail,created_at,updated_at,export_key,reel_count,managed_batches(project_id,detail)";
 const stages: Record<string, string> = {
   uploading: "Waiting for video upload",
   queued: "Queued",
@@ -56,8 +57,13 @@ function parseLink(value: string) {
   return id;
 }
 
+function waitingForRenderer(job: Job) {
+  return job.status === "queued" && Date.now() - Date.parse(job.updated_at) >= 60_000;
+}
+
 function generationStatus(job: Job, analysis: Analysis | undefined, batch: Reel[]) {
   if (job.managed_batches) return job.managed_batches.detail || "Your managed batch is available in this project.";
+  if (waitingForRenderer(job)) return "Still queued. The renderer hasn’t picked up this video yet.";
   if (job.status === "unavailable") return job.detail || "No matching footage was found for this link.";
   if (job.status === "failed") return job.detail || "Source processing failed. You can retry from the project.";
   if (job.status === "acquiring" && !job.video_id) return "Reading the uploaded video";
@@ -81,7 +87,7 @@ function generationStatus(job: Job, analysis: Analysis | undefined, batch: Reel[
 
 // null marks active work without a percentage. undefined marks an inactive display.
 function generationProgress(job: Job, analysis: Analysis | undefined, batch: Reel[]) {
-  if (job.managed_batches) return undefined;
+  if (job.managed_batches || waitingForRenderer(job)) return undefined;
   if (["queued", "acquiring", "rendering", "saving"].includes(job.status)) return null;
   if (job.status !== "ready" || !job.reel_count) return undefined;
   if (!analysis) return null;
