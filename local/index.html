@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reel Foundry</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script defer src="/studio.js"></script>
+</head>
+<body>
+  <main>
+    <header><span>REEL FOUNDRY</span><span>Local studio</span></header>
+    <h1>Generate reels</h1>
+    <form>
+      <label for="source">MP4 video <small>Up to 256 MiB</small></label>
+      <input id="source" type="file" accept=".mp4,video/mp4" required>
+      <label for="count">Number of reels</label>
+      <input id="count" type="number" min="1" max="10" value="5" required>
+      <button>Generate reels</button>
+      <p id="upload" role="status" hidden></p>
+    </form>
+    <h2>Projects</h2>
+    <p id="connection" role="status">Connecting to the local renderer…</p>
+    <section id="projects" aria-label="Projects"></section>
+  </main>
+</body>
+</html>

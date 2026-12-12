@@ -1,0 +1,320 @@
+"""Loopback-only studio and durable single-worker queue."""
+import argparse
+import fcntl
+import json
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import tempfile
+import threading
+import traceback
+import uuid
+import webbrowser
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+SQLITE_DEFAULT = Path.home() / "Library/Application Support/Reel Foundry"
+MAX_UPLOAD = 256 * 1024 * 1024
+
+
+class Studio:
+    def __init__(self, directory):
+        self.directory = directory
+        self.wake = threading.Event()
+        with self.database() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, count INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'queued', progress INTEGER NOT NULL DEFAULT 0,
+                detail TEXT NOT NULL DEFAULT 'Waiting for the local renderer.',
+                checkpoint TEXT, result TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP
+            )""")
+            db.execute("UPDATE jobs SET status='queued', detail='Resuming saved work.' WHERE status='running'")
+
+    @contextmanager
+    def database(self):
+        db = sqlite3.connect(self.directory / "studio.sqlite3")
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def projects(self):
+        with self.database() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT id, title, status, progress, detail FROM jobs ORDER BY rowid DESC"
+            )]
+
+    def exports(self, project_id):
+        folder = self.directory / project_id
+        for reel in sorted(folder.glob("[0-9][0-9]/reel.mp4")):
+            metadata = reel.with_name("clip.json")
+            if metadata.is_file():
+                yield {
+                    **json.loads(metadata.read_text()),
+                    "number": int(reel.parent.name),
+                    "captions": bool(reel.with_name("captions.srt").stat().st_size),
+                }
+
+    def submit(self, stream, length, title, count):
+        project_id = uuid.uuid4().hex
+        folder = self.directory / project_id
+        folder.mkdir(mode=0o700)
+        try:
+            with (folder / "source.mp4").open("xb") as file:
+                while length:
+                    block = stream.read(min(length, 1024 * 1024))
+                    if not block:
+                        raise ValueError("The upload was interrupted.")
+                    file.write(block)
+                    length -= len(block)
+            with self.database() as db:
+                db.execute("INSERT INTO jobs (id,title,count) VALUES (?,?,?)", (project_id, title, count))
+        except BaseException:
+            shutil.rmtree(folder)
+            raise
+        self.wake.set()
+        return project_id
+
+    def update(self, job, status, progress, detail):
+        with self.database() as db:
+            db.execute("UPDATE jobs SET status=?, progress=?, detail=? WHERE id=?",
+                       (status, progress, detail, job["id"]))
+
+    def work(self):
+        while True:
+            self.wake.clear()
+            with self.database() as db:
+                job = db.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
+            if job is None:
+                self.wake.wait(timeout=5)
+                continue
+            try:
+                self.process(job)
+            except Exception:
+                traceback.print_exc()
+                self.update(job, "failed", 0, "Processing failed. Check the video and use Retry.")
+
+    def process(self, job):
+        from analyze import scan
+        from reels import render_reel
+        from render import inspect
+        from upload_video import probe_upload, validate_duration
+
+        folder = self.directory / job["id"]
+        source = folder / "source.mp4"
+        self.update(job, "running", job["progress"], "Checking the stored video.")
+        if not source.is_file() or source.stat().st_size < 12:
+            raise ValueError("Missing or incomplete source.")
+        with source.open("rb") as file:
+            if file.read(12)[4:8] != b"ftyp":
+                raise ValueError("Expected an MP4 file.")
+        probe, _ = probe_upload(source)
+        duration = round(validate_duration(probe) * 1000)
+        has_audio = any(s["codec_type"] == "audio" for s in probe["streams"])
+        video = next(s for s in probe["streams"] if s["codec_type"] == "video"
+                     and not s.get("disposition", {}).get("attached_pic"))
+        dimensions = (video["width"], video["height"])
+        rotation = next((side["rotation"] for side in video.get("side_data_list", []) if "rotation" in side),
+                        video.get("tags", {}).get("rotate", 0))
+        if round(float(rotation)) % 180 == 90:
+            dimensions = dimensions[::-1]
+
+        def advance(stage, percent, checkpoint, detail):
+            with self.database() as db:
+                db.execute("""UPDATE jobs SET progress=?, detail=?, checkpoint=coalesce(?,checkpoint)
+                              WHERE id=?""", (round(percent * .64), detail,
+                                              json.dumps(checkpoint) if checkpoint else None, job["id"]))
+
+        if job["result"]:
+            result = json.loads(job["result"])
+        else:
+            with tempfile.TemporaryDirectory(dir=self.directory) as work:
+                previous = json.loads(job["checkpoint"]) if job["checkpoint"] else None
+                result = scan(source, duration, has_audio, Path(work), advance, previous)
+            with self.database() as db:
+                db.execute("UPDATE jobs SET result=?, checkpoint=NULL WHERE id=?",
+                           (json.dumps(result), job["id"]))
+        candidates = result["candidates"][:job["count"]]
+        for position, candidate in enumerate(candidates, 1):
+            destination = folder / f"{position:02d}"
+            if destination.is_dir():
+                continue
+            detail = f"Rendering reel {position} of {len(candidates)}."
+            start_progress = 64 + round(35 * (position - 1) / len(candidates))
+            self.update(job, "running", start_progress, detail)
+            candidate = {**candidate, "render_settings": {"style": "bold", "frame": "auto"}}
+            duration_s = (candidate["end_ms"] - candidate["start_ms"]) / 1000
+
+            def report(milliseconds):
+                progress = 64 + round(35 * (position - 1 + min(1, milliseconds / (1000 * duration_s))) / len(candidates))
+                self.update(job, "running", progress, detail)
+
+            with tempfile.TemporaryDirectory(dir=self.directory) as work:
+                work = Path(work)
+                render_reel(source, work, candidate, result["transcript"]["words"], job["title"],
+                            dimensions=dimensions, report=report, source_has_audio=has_audio)
+                if abs(float(inspect(work / "reel.mp4")["format"]["duration"]) - duration_s) > .15:
+                    raise ValueError("Unexpected export duration.")
+                final = work / "export"
+                final.mkdir()
+                for name in ("reel.mp4", "captions.srt"):
+                    (work / name).rename(final / name)
+                (final / "clip.json").write_text(json.dumps({
+                    "title": candidate["title"], "seconds": round(duration_s, 1)
+                }))
+                final.rename(destination)
+        count = len(candidates)
+        detail = f"{count} {'reel' if count == 1 else 'reels'} ready." if count else "No distinct highlights found."
+        self.update(job, "ready", 100, detail)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def trusted(self):
+        expected = f"127.0.0.1:{self.server.server_port}"
+        return self.headers.get("Host") == expected and self.headers.get("Origin") in (None, "http://" + expected)
+
+    def json_response(self, value, status=200):
+        self.respond(json.dumps(value).encode(), "application/json", status)
+
+    def respond(self, value, mime, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(value)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(value)
+
+    def do_GET(self):
+        if not self.trusted():
+            self.send_error(403)
+            return
+        path = urlsplit(self.path).path
+        studio = self.server.studio
+        if path in ("/", "/studio.js", "/studio.css"):
+            name, mime = {
+                "/": ("index.html", "text/html; charset=utf-8"),
+                "/studio.js": ("studio.js", "text/javascript"),
+                "/studio.css": ("studio.css", "text/css"),
+            }[path]
+            self.respond((ROOT / "local" / name).read_bytes(), mime)
+        elif path == "/api/projects":
+            self.json_response([{**job, "reels": list(studio.exports(job["id"]))} for job in studio.projects()])
+        elif re.fullmatch(r"/exports/[0-9a-f]{32}/[0-9]{2}/(?:reel\.mp4|captions\.srt)", path):
+            file = studio.directory / path.removeprefix("/exports/")
+            if file.is_file():
+                self.serve_media(file, urlsplit(self.path).query == "download")
+            else:
+                self.send_error(404)
+        else:
+            self.send_error(404)
+
+    def serve_media(self, file, download):
+        size = file.stat().st_size
+        if not size:
+            self.send_error(404)
+            return
+        byte_range = self.headers.get("Range")
+        start, end = 0, size - 1
+        if byte_range:
+            match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", byte_range)
+            if not match or not any(match.groups()):
+                self.send_error(416)
+                return
+            first, last = match.groups()
+            start = int(first) if first else max(0, size - int(last))
+            end = min(end, int(last)) if first and last else end
+            if start > end:
+                self.send_error(416)
+                return
+        self.send_response(206 if byte_range else 200)
+        self.send_header("Accept-Ranges", "bytes")
+        if byte_range:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Content-Type", "video/mp4" if file.suffix == ".mp4" else "text/plain; charset=utf-8")
+        if download:
+            self.send_header("Content-Disposition", f'attachment; filename="{file.name}"')
+        remaining = end - start + 1
+        self.send_header("Content-Length", str(remaining))
+        self.end_headers()
+        with file.open("rb") as handle:
+            handle.seek(start)
+            while remaining:
+                block = handle.read(min(remaining, 1024 * 1024))
+                self.wfile.write(block)
+                remaining -= len(block)
+
+    def do_POST(self):
+        if not self.trusted() or self.headers.get("X-Reel-Foundry") != "local":
+            self.send_error(403)
+            return
+        studio = self.server.studio
+        retry = re.fullmatch(r"/api/projects/([0-9a-f]{32})/retry", self.path)
+        if retry:
+            with studio.database() as db:
+                changed = db.execute("UPDATE jobs SET status='queued', detail='Resuming saved work.' "
+                                     "WHERE id=? AND status='failed'", (retry[1],)).rowcount
+            studio.wake.set()
+            self.json_response({"queued": bool(changed)}, 200 if changed else 409)
+            return
+        if self.path != "/api/projects":
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            count = int(self.headers.get("X-Reel-Count", "5"))
+            title = unquote(self.headers.get("X-Video-Name", ""))[:180]
+            if not 0 < length <= MAX_UPLOAD or not 1 <= count <= 10 or not title.lower().endswith(".mp4"):
+                raise ValueError("Choose an MP4 up to 256 MiB and request 1 to 10 reels.")
+            project_id = studio.submit(self.rfile, length, title, count)
+        except (ValueError, OSError) as exc:
+            self.json_response({"error": str(exc)}, 400)
+            return
+        self.json_response({"id": project_id}, 201)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, default=SQLITE_DEFAULT)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    args.data.mkdir(parents=True, mode=0o700, exist_ok=True)
+    for name in ("FFMPEG", "FFPROBE"):
+        if not shutil.which(os.environ.get(name, name.lower())):
+            parser.error(f"{name} is missing. Run the Mac setup script first.")
+    models = args.data / "models"
+    os.environ.setdefault("FOUNDRY_WHISPER_MODEL", str(models / "whisper-small"))
+    os.environ.setdefault("FOUNDRY_YAMNET_MODEL", str(models / "yamnet.tflite"))
+    if not (Path(os.environ["FOUNDRY_WHISPER_MODEL"]) / "model.bin").is_file():
+        parser.error("The Whisper model is missing. Run the Mac setup script first.")
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["FOUNDRY_GPT_ASSIST"] = "0"
+    sys.path[:0] = [str(ROOT / "worker"), str(ROOT / "phase0")]
+    with (args.data / "studio.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error("This studio is already running. Use the existing browser tab.")
+        with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+            server.studio = Studio(args.data)
+            threading.Thread(target=server.studio.work, daemon=True).start()
+            url = f"http://127.0.0.1:{server.server_port}"
+            print(f"Reel Foundry is open at {url}. Keep this window open while rendering.", flush=True)
+            if not args.no_browser:
+                webbrowser.open(url)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+
+
+if __name__ == "__main__":
+    main()

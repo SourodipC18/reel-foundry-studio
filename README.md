@@ -4,6 +4,15 @@ Reel Foundry is an owner-only studio that turns supported YouTube links into dow
 
 [Production studio](https://reel-foundry-studio.vercel.app) · [Phase 0 source experiment](phase0/README.md) · [Excerpt verification](evidence/phase1-production.json) · [Highlight verification](evidence/phase2-production.json)
 
+## Run Reel Foundry on your Mac
+
+Double-click **Open Reel Foundry.command** to start the local studio. Keep the launcher window open while it processes jobs. The first launch installs the Python dependencies and downloads the pinned Whisper and YAMNet models. It requires Python 3.12 and FFmpeg with libass support. To install the prerequisites with Homebrew, run `brew install python@3.12 ffmpeg`.
+
+Choose an MP4 and select how many reels to generate. The local studio analyzes the file, renders vertical reels and offers English caption downloads when there is speech. This edition listens only on this Mac and works offline after setup. It stores projects under `~/Library/Application Support/Reel Foundry`. Reopen the launcher to recover unfinished work from saved analysis checkpoints and completed exports.
+
+The local edition currently supports MP4 uploads, generation and downloads. It has its own project list. The hosted studio still offers YouTube imports and the full editor.
+
+
 ## Sign in and use the studio
 
 The public homepage introduces the project. Open the owner workspace at `/owner` to sign in. The deployed project grants studio access to its single owner account. The password is stored in the project's Supabase Vault. Use **Account settings → Change password** after first login. For a self-hosted instance, provision your own owner in Supabase Auth and add the account to `studio_members`.
