@@ -12,8 +12,19 @@
     <header><span>REEL FOUNDRY</span><span>Local studio</span></header>
     <h1>Generate reels</h1>
     <form>
+      <label for="mode">Source</label>
+      <select id="mode">
+        <option value="upload">MP4 upload</option>
+        <option value="youtube">YouTube link</option>
+      </select>
+      <div id="youtube-fields" hidden>
+        <label for="youtube">YouTube link</label>
+        <input id="youtube" type="url" placeholder="https://youtu.be/…">
+      </div>
+      <div id="upload-fields">
       <label for="source">MP4 video <small>Up to 256 MiB</small></label>
       <input id="source" type="file" accept=".mp4,video/mp4" required>
+      </div>
       <label for="count">Number of reels</label>
       <input id="count" type="number" min="1" max="10" value="5" required>
       <button>Generate reels</button>

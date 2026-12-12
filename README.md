@@ -8,9 +8,9 @@ Reel Foundry is an owner-only studio that turns supported YouTube links into dow
 
 Double-click **Open Reel Foundry.command** to start the local studio. Keep the launcher window open while it processes jobs. The first launch installs the Python dependencies and downloads the pinned Whisper and YAMNet models. It requires Python 3.12 and FFmpeg with libass support. To install the prerequisites with Homebrew, run `brew install python@3.12 ffmpeg`.
 
-Choose an MP4 and select how many reels to generate. The local studio analyzes the file, renders vertical reels and offers English caption downloads when there is speech. This edition listens only on this Mac and works offline after setup. It stores projects under `~/Library/Application Support/Reel Foundry`. Reopen the launcher to recover unfinished work from saved analysis checkpoints and completed exports.
+Choose an MP4 or paste a YouTube video link you have permission to clip, then select how many reels to generate. Link import needs internet access. If the import is unavailable, attach an MP4 directly to the same project. The local studio analyzes the file, renders vertical reels and offers English caption downloads when there is speech. This edition listens only on this Mac and works offline after setup. It stores projects under `~/Library/Application Support/Reel Foundry`. Reopen the launcher to recover unfinished work from saved analysis checkpoints and completed exports.
 
-The local edition currently supports MP4 uploads, generation and downloads. It has its own project list. The hosted studio still offers YouTube imports and the full editor.
+The local edition has its own project list with imports, generation and downloads. The full editor is available in the hosted studio.
 
 
 ## Sign in and use the studio

@@ -15,6 +15,7 @@ h2 { margin-top: 40px; }
 form, article { background: #1b1f1b; border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 14px; }
 label { display: block; margin-bottom: 8px; }
 small { color: #b5b8af; margin-left: 8px; }
+select { display: block; padding: 8px; margin-bottom: 16px; }
 input { display: block; width: min(100%, 400px); margin-bottom: 16px; }
 input[type=number] { width: 5rem; padding: 7px; }
 button { padding: 10px 14px; background: var(--lime); color: #18200f; border: 0; border-radius: 6px; font: inherit; font-weight: 650; cursor: pointer; }

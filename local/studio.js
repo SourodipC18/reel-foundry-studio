@@ -4,34 +4,65 @@ const statusLine = document.querySelector("#upload");
 const cards = new Map();
 const localHeader = { "X-Reel-Foundry": "local" };
 
-form.addEventListener("submit", (event) => {
+const mode = document.querySelector("#mode");
+const source = document.querySelector("#source");
+const youtube = document.querySelector("#youtube");
+function changeMode() {
+  const link = mode.value === "youtube";
+  document.querySelector("#youtube-fields").hidden = !link;
+  document.querySelector("#upload-fields").hidden = link;
+  youtube.required = link;
+  source.required = !link;
+}
+mode.addEventListener("change", changeMode);
+
+function uploadVideo(file, count, endpoint, update) {
+  return new Promise((resolve, reject) => {
+    const upload = new XMLHttpRequest();
+    upload.open("POST", endpoint);
+    upload.responseType = "json";
+    upload.setRequestHeader("X-Reel-Foundry", "local");
+    upload.setRequestHeader("X-Video-Name", encodeURIComponent(file.name));
+    upload.setRequestHeader("X-Reel-Count", count);
+    upload.upload.onprogress = (progress) => {
+      if (progress.lengthComputable) {
+        update(`Uploading to this Mac · ${Math.round(100 * progress.loaded / progress.total)}%`);
+      }
+    };
+    upload.onloadend = () => {
+      if (upload.status === 201) resolve();
+      else reject(new Error(upload.response?.error || "The upload did not finish."));
+    };
+    upload.send(file);
+  });
+}
+
+form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const file = form.querySelector("#source").files[0];
   const button = form.querySelector("button");
-  const upload = new XMLHttpRequest();
-  upload.open("POST", "/api/projects");
-  upload.responseType = "json";
-  upload.setRequestHeader("X-Reel-Foundry", "local");
-  upload.setRequestHeader("X-Video-Name", encodeURIComponent(file.name));
-  upload.setRequestHeader("X-Reel-Count", form.querySelector("#count").value);
+  const count = Number(form.querySelector("#count").value);
   button.disabled = true;
   statusLine.hidden = false;
-  statusLine.textContent = "Uploading to this Mac…";
-  upload.upload.onprogress = (progress) => {
-    if (progress.lengthComputable) {
-      statusLine.textContent = `Uploading to this Mac · ${Math.round(100 * progress.loaded / progress.total)}%`;
-    }
-  };
-  upload.onloadend = () => {
-    button.disabled = false;
-    if (upload.status === 201) {
-      form.reset();
-      statusLine.textContent = "Video saved. Follow its progress below.";
+  statusLine.textContent = "Saving your project…";
+  try {
+    if (mode.value === "youtube") {
+      const response = await fetch("/api/links", {
+        method: "POST",
+        headers: { ...localHeader, "Content-Type": "application/json" },
+        body: JSON.stringify({ url: youtube.value, count }),
+      });
+      if (!response.ok) throw new Error((await response.json()).error);
     } else {
-      statusLine.textContent = upload.response?.error || "The upload did not finish. Check that the studio is running.";
+      await uploadVideo(source.files[0], count, "/api/projects", (message) => { statusLine.textContent = message; });
     }
-  };
-  upload.send(file);
+    form.reset();
+    changeMode();
+    statusLine.textContent = "Project saved. Follow its progress below.";
+  } catch (error) {
+    statusLine.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
 });
 
 function addProject(job) {
@@ -41,6 +72,26 @@ function addProject(job) {
   const progress = document.createElement("progress");
   const retry = document.createElement("button");
   const reels = document.createElement("div");
+  const attachment = document.createElement("label");
+  const attachmentStatus = document.createElement("span");
+  const file = document.createElement("input");
+  file.type = "file";
+  file.accept = ".mp4,video/mp4";
+  attachment.append("Attach MP4", file, attachmentStatus);
+  file.onchange = async () => {
+    if (!file.files[0]) return;
+    file.disabled = true;
+    try {
+      await uploadVideo(file.files[0], 1, `/api/projects/${job.id}/source`,
+                        (message) => { attachmentStatus.textContent = message; });
+      attachmentStatus.textContent = "Video attached.";
+    } catch (error) {
+      attachmentStatus.textContent = error.message;
+    } finally {
+      file.disabled = false;
+      file.value = "";
+    }
+  };
   title.textContent = job.title;
   detail.setAttribute("role", "status");
   progress.max = 100;
@@ -54,9 +105,9 @@ function addProject(job) {
       connection.textContent = "Could not retry this project.";
     }
   };
-  card.append(title, detail, progress, retry, reels);
+  card.append(title, detail, progress, retry, attachment, reels);
   document.querySelector("#projects").prepend(card);
-  return { detail, progress, retry, reels, numbers: new Set() };
+  return { title, detail, progress, retry, attachment, reels, numbers: new Set() };
 }
 
 function addReel(card, job, reel) {
@@ -96,6 +147,8 @@ async function refresh() {
       if (!cards.has(job.id)) cards.set(job.id, addProject(job));
       const card = cards.get(job.id);
       if (card.detail.textContent !== job.detail) card.detail.textContent = job.detail;
+      if (card.title.textContent !== job.title) card.title.textContent = job.title;
+      card.attachment.hidden = job.status !== "needs_source";
       card.progress.hidden = job.status !== "running";
       card.progress.value = job.progress;
       card.retry.hidden = job.status !== "failed";

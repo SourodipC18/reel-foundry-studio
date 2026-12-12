@@ -15,11 +15,31 @@ import webbrowser
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 SQLITE_DEFAULT = Path.home() / "Library/Application Support/Reel Foundry"
 MAX_UPLOAD = 256 * 1024 * 1024
+
+
+def youtube_id(value):
+    url = urlsplit(value.strip())
+    if url.scheme != "https" or url.username or url.password or url.port is not None:
+        raise ValueError("Paste an HTTPS YouTube video link.")
+    if url.hostname == "youtu.be":
+        key = url.path.strip("/")
+    elif url.hostname in ("youtube.com", "www.youtube.com", "m.youtube.com"):
+        if url.path == "/watch":
+            values = parse_qs(url.query).get("v", [])
+            key = values[0] if len(values) == 1 else ""
+        else:
+            match = re.fullmatch(r"/(?:shorts|live)/([^/]+)/?", url.path)
+            key = match[1] if match else ""
+    else:
+        key = ""
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", key):
+        raise ValueError("Paste a YouTube video link.")
+    return key
 
 
 class Studio:
@@ -33,6 +53,9 @@ class Studio:
                 detail TEXT NOT NULL DEFAULT 'Waiting for the local renderer.',
                 checkpoint TEXT, result TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP
             )""")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+            if "video_id" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN video_id TEXT")
             db.execute("UPDATE jobs SET status='queued', detail='Resuming saved work.' WHERE status='running'")
 
     @contextmanager
@@ -48,7 +71,7 @@ class Studio:
     def projects(self):
         with self.database() as db:
             return [dict(row) for row in db.execute(
-                "SELECT id, title, status, progress, detail FROM jobs ORDER BY rowid DESC"
+                "SELECT id, title, status, progress, detail, video_id FROM jobs ORDER BY rowid DESC"
             )]
 
     def exports(self, project_id):
@@ -82,6 +105,45 @@ class Studio:
         self.wake.set()
         return project_id
 
+    def submit_link(self, url, count):
+        key = youtube_id(url)
+        project_id = uuid.uuid4().hex
+        folder = self.directory / project_id
+        folder.mkdir(mode=0o700)
+        try:
+            with self.database() as db:
+                db.execute("INSERT INTO jobs (id,title,count,video_id) VALUES (?,?,?,?)",
+                           (project_id, f"YouTube video {key}", count, key))
+        except BaseException:
+            folder.rmdir()
+            raise
+        self.wake.set()
+        return project_id
+
+    def attach(self, project_id, stream, length):
+        folder = self.directory / project_id
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as upload:
+            temporary = Path(upload.name)
+            try:
+                while length:
+                    block = stream.read(min(length, 1024 * 1024))
+                    if not block:
+                        raise ValueError("The upload was interrupted.")
+                    upload.write(block)
+                    length -= len(block)
+                upload.flush()
+                with self.database() as db:
+                    changed = db.execute(
+                        "UPDATE jobs SET status='queued', progress=0, detail='Video attached. Waiting for the renderer.' "
+                        "WHERE id=? AND status='needs_source'", (project_id,)
+                    ).rowcount
+                    if not changed:
+                        raise ValueError("This project no longer needs a source.")
+                    temporary.replace(folder / "source.mp4")
+            finally:
+                temporary.unlink(missing_ok=True)
+        self.wake.set()
+
     def update(self, job, status, progress, detail):
         with self.database() as db:
             db.execute("UPDATE jobs SET status=?, progress=?, detail=? WHERE id=?",
@@ -110,6 +172,18 @@ class Studio:
         folder = self.directory / job["id"]
         source = folder / "source.mp4"
         self.update(job, "running", job["progress"], "Checking the stored video.")
+        if not source.is_file() and job["video_id"]:
+            from youtube_source import SourceUnavailable, download
+            try:
+                with tempfile.TemporaryDirectory(dir=self.directory) as work:
+                    media, _, metadata = download(job["video_id"], Path(work),
+                                                  lambda detail: self.update(job, "running", 0, detail))
+                    media.replace(source)
+                with self.database() as db:
+                    db.execute("UPDATE jobs SET title=? WHERE id=?", (metadata["title"], job["id"]))
+            except SourceUnavailable as exc:
+                self.update(job, "needs_source", 0, f"{exc} Attach an MP4 to continue.")
+                return
         if not source.is_file() or source.stat().st_size < 12:
             raise ValueError("Missing or incomplete source.")
         with source.open("rb") as file:
@@ -264,7 +338,23 @@ class Handler(BaseHTTPRequestHandler):
             studio.wake.set()
             self.json_response({"queued": bool(changed)}, 200 if changed else 409)
             return
-        if self.path != "/api/projects":
+        attachment = re.fullmatch(r"/api/projects/([0-9a-f]{32})/source", self.path)
+        if self.path == "/api/links":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 2048:
+                    raise ValueError("Paste a YouTube video link.")
+                data = json.loads(self.rfile.read(length))
+                if not isinstance(data, dict) or not isinstance(data.get("url"), str):
+                    raise ValueError("Paste a YouTube video link.")
+                count = data.get("count")
+                if type(count) is not int or not 1 <= count <= 10:
+                    raise ValueError("Request 1 to 10 reels.")
+                self.json_response({"id": studio.submit_link(data["url"], count)}, 201)
+            except ValueError as exc:
+                self.json_response({"error": str(exc)}, 400)
+            return
+        if self.path != "/api/projects" and not attachment:
             self.send_error(404)
             return
         try:
@@ -273,7 +363,11 @@ class Handler(BaseHTTPRequestHandler):
             title = unquote(self.headers.get("X-Video-Name", ""))[:180]
             if not 0 < length <= MAX_UPLOAD or not 1 <= count <= 10 or not title.lower().endswith(".mp4"):
                 raise ValueError("Choose an MP4 up to 256 MiB and request 1 to 10 reels.")
-            project_id = studio.submit(self.rfile, length, title, count)
+            if attachment:
+                project_id = attachment[1]
+                studio.attach(project_id, self.rfile, length)
+            else:
+                project_id = studio.submit(self.rfile, length, title, count)
         except (ValueError, OSError) as exc:
             self.json_response({"error": str(exc)}, 400)
             return
