@@ -10,7 +10,7 @@ Double-click **Open Reel Foundry.command** to start the local studio. Keep the l
 
 Choose an MP4 or paste a YouTube video link you have permission to clip, then select how many reels to generate. Link import needs internet access. If the import is unavailable, attach an MP4 directly to the same project. The local studio analyzes the file, renders vertical reels and offers English caption downloads when there is speech. This edition listens only on this Mac and works offline after setup. It stores projects under `~/Library/Application Support/Reel Foundry`. Reopen the launcher to recover unfinished work from saved analysis checkpoints and completed exports.
 
-The local edition has its own project list with imports, generation and downloads. The full editor is available in the hosted studio.
+Open a finished reel and choose **Edit reel** to trim or join source ranges, adjust framing and caption height, correct caption words, and change the audio volume. An edited export appears as a separate version below the original. The local edition has its own project list.
 
 
 ## Sign in and use the studio

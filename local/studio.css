@@ -26,3 +26,8 @@ a { display: inline-block; margin: 0 12px 8px 0; }
 details { border-top: 1px solid var(--line); padding: 14px 0; }
 summary { cursor: pointer; }
 [hidden] { display: none; }
+textarea { display: block; width: min(100%, 400px); padding: 8px; }
+input[type=checkbox] { display: inline-block; width: auto; margin: 0 6px 0 0; }
+details form { margin-top: 12px; }
+.word-edits label { display: inline-block; margin: 8px 10px 0 0; }
+.word-edits input { width: 7rem; }

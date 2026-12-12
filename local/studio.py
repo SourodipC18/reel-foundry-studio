@@ -57,6 +57,12 @@ class Studio:
             if "video_id" not in columns:
                 db.execute("ALTER TABLE jobs ADD COLUMN video_id TEXT")
             db.execute("UPDATE jobs SET status='queued', detail='Resuming saved work.' WHERE status='running'")
+            db.execute("""CREATE TABLE IF NOT EXISTS edits (
+                job_id TEXT NOT NULL, position INTEGER NOT NULL, revision INTEGER NOT NULL,
+                document TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued',
+                progress INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (job_id,position,revision)
+            )""")
+            db.execute("UPDATE edits SET status='queued' WHERE status='running'")
 
     @contextmanager
     def database(self):
@@ -82,8 +88,54 @@ class Studio:
                 yield {
                     **json.loads(metadata.read_text()),
                     "number": int(reel.parent.name),
+                    "versions": self.versions(project_id, int(reel.parent.name)),
                     "captions": bool(reel.with_name("captions.srt").stat().st_size),
                 }
+
+    def versions(self, job_id, position):
+        with self.database() as db:
+            rows = db.execute("SELECT revision,status,progress FROM edits WHERE job_id=? AND position=? "
+                              "ORDER BY revision DESC", (job_id, position)).fetchall()
+        folder = self.directory / job_id / f"{position:02d}"
+        return [{**row, "captions": (folder / f'v{row["revision"]}' / "captions.srt").exists()
+                 and (folder / f'v{row["revision"]}' / "captions.srt").stat().st_size > 0} for row in rows]
+
+    def editor_context(self, job_id, position):
+        if not (self.directory / job_id / f"{position:02d}" / "reel.mp4").is_file():
+            raise ValueError("This reel is not ready.")
+        with self.database() as db:
+            job = db.execute("SELECT result FROM jobs WHERE id=?", (job_id,)).fetchone()
+            version = db.execute("SELECT document FROM edits WHERE job_id=? AND position=? ORDER BY revision DESC LIMIT 1",
+                                 (job_id, position)).fetchone()
+        result = json.loads(job["result"])
+        candidate = result["candidates"][position - 1]
+        default = {"sections": [[candidate["start_ms"], candidate["end_ms"]]], "changes": [],
+                   "style": "bold", "frame": "auto", "caption_y": 40, "caption_auto": True, "volume": 1}
+        return result, json.loads(version["document"]) if version else default
+
+    def queue_edit(self, job_id, position, data):
+        from edits import validate_edit
+        result, _ = self.editor_context(job_id, position)
+        document = validate_edit(data, result)
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            latest = db.execute("SELECT revision,status,document FROM edits WHERE job_id=? AND position=? "
+                                "ORDER BY revision DESC LIMIT 1", (job_id, position)).fetchone()
+            encoded = json.dumps(document)
+            if latest and latest["status"] in ("queued", "running"):
+                if latest["document"] == encoded:
+                    return latest["revision"]
+                raise ValueError("Wait for the current edit to finish.")
+            revision = latest["revision"] + 1 if latest else 1
+            db.execute("INSERT INTO edits (job_id,position,revision,document) VALUES (?,?,?,?)",
+                       (job_id, position, revision, encoded))
+        self.wake.set()
+        return revision
+
+    def update_edit(self, edit, status, progress):
+        with self.database() as db:
+            db.execute("UPDATE edits SET status=?, progress=? WHERE job_id=? AND position=? AND revision=?",
+                       (status, progress, edit["job_id"], edit["position"], edit["revision"]))
 
     def submit(self, stream, length, title, count):
         project_id = uuid.uuid4().hex
@@ -155,7 +207,20 @@ class Studio:
             with self.database() as db:
                 job = db.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
             if job is None:
-                self.wake.wait(timeout=5)
+                with self.database() as db:
+                    edit = db.execute("SELECT edits.*,jobs.result,jobs.title FROM edits JOIN jobs ON jobs.id=edits.job_id "
+                                      "WHERE edits.status='queued' ORDER BY edits.rowid LIMIT 1").fetchone()
+                if edit:
+                    from edits import render_revision
+                    self.update_edit(edit, "running", 0)
+                    try:
+                        render_revision(self, edit)
+                        self.update_edit(edit, "ready", 100)
+                    except Exception:
+                        traceback.print_exc()
+                        self.update_edit(edit, "failed", 0)
+                else:
+                    self.wake.wait(timeout=5)
                 continue
             try:
                 self.process(job)
@@ -167,7 +232,7 @@ class Studio:
         from analyze import scan
         from reels import render_reel
         from render import inspect
-        from upload_video import probe_upload, validate_duration
+        from edits import source_details
 
         folder = self.directory / job["id"]
         source = folder / "source.mp4"
@@ -189,16 +254,7 @@ class Studio:
         with source.open("rb") as file:
             if file.read(12)[4:8] != b"ftyp":
                 raise ValueError("Expected an MP4 file.")
-        probe, _ = probe_upload(source)
-        duration = round(validate_duration(probe) * 1000)
-        has_audio = any(s["codec_type"] == "audio" for s in probe["streams"])
-        video = next(s for s in probe["streams"] if s["codec_type"] == "video"
-                     and not s.get("disposition", {}).get("attached_pic"))
-        dimensions = (video["width"], video["height"])
-        rotation = next((side["rotation"] for side in video.get("side_data_list", []) if "rotation" in side),
-                        video.get("tags", {}).get("rotate", 0))
-        if round(float(rotation)) % 180 == 90:
-            dimensions = dimensions[::-1]
+        duration, has_audio, dimensions = source_details(source)
 
         def advance(stage, percent, checkpoint, detail):
             with self.database() as db:
@@ -281,7 +337,15 @@ class Handler(BaseHTTPRequestHandler):
             self.respond((ROOT / "local" / name).read_bytes(), mime)
         elif path == "/api/projects":
             self.json_response([{**job, "reels": list(studio.exports(job["id"]))} for job in studio.projects()])
-        elif re.fullmatch(r"/exports/[0-9a-f]{32}/[0-9]{2}/(?:reel\.mp4|captions\.srt)", path):
+        elif match := re.fullmatch(r"/api/editor/([0-9a-f]{32})/([0-9]{2})", path):
+            try:
+                result, doc = studio.editor_context(match[1], int(match[2]))
+                indexed = [(i, start, end, text) for i, (start, end, text) in enumerate(result["transcript"]["words"])
+                           if any(start < high and end > low for low, high in doc["sections"])]
+                self.json_response({"duration": result["duration_ms"], "document": doc, "words": indexed})
+            except ValueError as exc:
+                self.json_response({"error": str(exc)}, 404)
+        elif re.fullmatch(r"/exports/[0-9a-f]{32}/(?:source\.mp4|[0-9]{2}/(?:v[0-9]+/)?(?:reel\.mp4|captions\.srt))", path):
             file = studio.directory / path.removeprefix("/exports/")
             if file.is_file():
                 self.serve_media(file, urlsplit(self.path).query == "download")
@@ -337,6 +401,17 @@ class Handler(BaseHTTPRequestHandler):
                                      "WHERE id=? AND status='failed'", (retry[1],)).rowcount
             studio.wake.set()
             self.json_response({"queued": bool(changed)}, 200 if changed else 409)
+            return
+        edit = re.fullmatch(r"/api/editor/([0-9a-f]{32})/([0-9]{2})", self.path)
+        if edit:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 128 * 1024:
+                    raise ValueError("Invalid edit request.")
+                revision = studio.queue_edit(edit[1], int(edit[2]), json.loads(self.rfile.read(length)))
+                self.json_response({"revision": revision}, 201)
+            except ValueError as exc:
+                self.json_response({"error": str(exc)}, 400)
             return
         attachment = re.fullmatch(r"/api/projects/([0-9a-f]{32})/source", self.path)
         if self.path == "/api/links":
