@@ -1,4 +1,4 @@
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-bookworm AS engine
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-noto-core ca-certificates libgomp1 && rm -rf /var/lib/apt/lists/*
 WORKDIR /studio
 COPY worker/requirements.txt worker/requirements.txt

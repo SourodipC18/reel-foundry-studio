@@ -5,3 +5,9 @@
 !worker/
 !worker/*.py
 !worker/requirements.txt
+!local/
+!local/studio.py
+!local/edits.py
+!local/index.html
+!local/studio.css
+!local/studio.js

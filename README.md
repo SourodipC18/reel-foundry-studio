@@ -13,6 +13,25 @@ Choose an MP4 or paste a YouTube video link you have permission to clip, then se
 Open a finished reel and choose **Edit reel** to trim or join source ranges, adjust framing and caption height, correct caption words, and change the audio volume. An edited export appears as a separate version below the original. The local edition has its own project list.
 
 
+## Run the standalone studio on a Linux server
+
+On your own always-on Linux host with Docker, build the standalone target and start it with a named data volume. The first build downloads the pinned models. The container uses the host network so the app binds directly to the host's loopback interface. Keep port 8765 private.
+
+```sh
+docker build --target standalone -t reel-foundry-local .
+docker run -d --name reel-foundry-local --restart unless-stopped \
+  --network host --mount source=reel-foundry-data,target=/data reel-foundry-local
+```
+
+Connect from your computer through an authenticated SSH tunnel and open `http://127.0.0.1:8765`. Use the same local and remote ports so the studio can verify its browser origin. A mobile SSH client with local port forwarding can use the same setup.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:127.0.0.1:8765 owner@your-server
+```
+
+The host continues processing when the tunnel closes. The named volume stores the database and project media across container restarts. On a server shared with other shell users, use a dedicated host or isolate the studio from those accounts, since processes on the same host can reach its loopback port.
+
+
 ## Sign in and use the studio
 
 The public homepage introduces the project. Open the owner workspace at `/owner` to sign in. The deployed project grants studio access to its single owner account. The password is stored in the project's Supabase Vault. Use **Account settings → Change password** after first login. For a self-hosted instance, provision your own owner in Supabase Auth and add the account to `studio_members`.
