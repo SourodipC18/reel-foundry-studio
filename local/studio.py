@@ -45,6 +45,11 @@ def youtube_id(value):
 class Studio:
     def __init__(self, directory):
         self.directory = directory
+        self.scratch = directory / "render-work"
+        self.scratch.mkdir(mode=0o700, exist_ok=True)
+        for abandoned in self.scratch.iterdir():
+            if abandoned.is_dir() and not abandoned.is_symlink() and abandoned.name.startswith("reel-"):
+                shutil.rmtree(abandoned)
         self.wake = threading.Event()
         with self.database() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS jobs (
@@ -240,7 +245,7 @@ class Studio:
         if not source.is_file() and job["video_id"]:
             from youtube_source import SourceUnavailable, download
             try:
-                with tempfile.TemporaryDirectory(dir=self.directory) as work:
+                with tempfile.TemporaryDirectory(prefix="reel-", dir=self.scratch) as work:
                     media, _, metadata = download(job["video_id"], Path(work),
                                                   lambda detail: self.update(job, "running", 0, detail))
                     media.replace(source)
@@ -265,7 +270,7 @@ class Studio:
         if job["result"]:
             result = json.loads(job["result"])
         else:
-            with tempfile.TemporaryDirectory(dir=self.directory) as work:
+            with tempfile.TemporaryDirectory(prefix="reel-", dir=self.scratch) as work:
                 previous = json.loads(job["checkpoint"]) if job["checkpoint"] else None
                 result = scan(source, duration, has_audio, Path(work), advance, previous)
             with self.database() as db:
@@ -286,7 +291,7 @@ class Studio:
                 progress = 64 + round(35 * (position - 1 + min(1, milliseconds / (1000 * duration_s))) / len(candidates))
                 self.update(job, "running", progress, detail)
 
-            with tempfile.TemporaryDirectory(dir=self.directory) as work:
+            with tempfile.TemporaryDirectory(prefix="reel-", dir=self.scratch) as work:
                 work = Path(work)
                 render_reel(source, work, candidate, result["transcript"]["words"], job["title"],
                             dimensions=dimensions, report=report, source_has_audio=has_audio)
@@ -386,6 +391,8 @@ class Handler(BaseHTTPRequestHandler):
             handle.seek(start)
             while remaining:
                 block = handle.read(min(remaining, 1024 * 1024))
+                if not block:
+                    break
                 self.wfile.write(block)
                 remaining -= len(block)
 

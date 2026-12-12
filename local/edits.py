@@ -73,7 +73,7 @@ def render_revision(studio, edit):
     source = folder / "source.mp4"
     _, audio, dimensions = source_details(source)
     seconds = sum(end - start for start, end in doc["sections"]) / 1000
-    with tempfile.TemporaryDirectory(dir=studio.directory) as work:
+    with tempfile.TemporaryDirectory(prefix="reel-", dir=studio.scratch) as work:
         work = Path(work)
         render_edit(source, work, doc, result["transcript"]["words"], edit["title"], None, dimensions,
                     lambda ms: studio.update_edit(edit, "running", min(98, round(ms / (10 * seconds)))),
