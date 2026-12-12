@@ -26,6 +26,7 @@ def projects():
 
 
 def verify(project):
+    assert len(project["reels"]) == 1, project["detail"]
     reel = project["reels"][0]
     prefix = f'/exports/{project["id"]}/{reel["number"]:02d}'
     status, payload = request(prefix + "/reel.mp4", headers={"Range": "bytes=0-31"})
@@ -35,14 +36,20 @@ def verify(project):
 
 def generate():
     assert not projects()
-    speech = ("Have you ever wondered what makes a great story? The answer might surprise you. "
-              "First we establish the goal. Then something changes. This is the moment everyone remembers. "
-              "When the solution finally arrives, everything makes sense.")
+    speech = ("Why does a paper bridge collapse before it can hold a book? "
+              "At the beginning we make a flat bridge between two boxes. "
+              "We gently put down one book and the middle immediately bends. "
+              "That is the problem we need to solve today. "
+              "Now we fold the same sheet into a series of small ridges and try the experiment again. "
+              "The ridges spread the load across the sheet instead of putting all the weight in one spot. "
+              "We add a second book and then a third one. No way! "
+              "It turns out the folded bridge can hold all three books using the exact same amount of paper. "
+              "That is why the shape matters more than adding more paper.")
     with tempfile.TemporaryDirectory() as work:
         source = Path(work) / "fixture.mp4"
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=15",
                         "-f", "lavfi", "-i", f"flite=text='{speech}':voice=slt",
-                        "-af", "apad", "-t", "24", "-c:v", "libx264",
+                        "-af", "apad", "-t", "52", "-c:v", "libx264",
                         "-pix_fmt", "yuv420p", "-c:a", "aac", str(source)], check=True)
         status, _ = request("/api/projects", source.read_bytes(), {
             "X-Reel-Foundry": "local", "X-Video-Name": source.name, "X-Reel-Count": "1",
