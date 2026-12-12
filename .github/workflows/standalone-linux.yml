@@ -1,0 +1,45 @@
+name: Standalone Linux
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/standalone-linux.yml"
+      - ".dockerignore"
+      - "Dockerfile"
+      - "local/**"
+      - "worker/**"
+      - "phase0/**"
+  pull_request:
+    paths:
+      - ".github/workflows/standalone-linux.yml"
+      - ".dockerignore"
+      - "Dockerfile"
+      - "local/**"
+      - "worker/**"
+      - "phase0/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: docker build --target standalone -t reel-foundry-test .
+      - name: Generate and reopen an offline project
+        run: |
+          set -euo pipefail
+          docker run -d --name reel-foundry-test --network none \
+            --mount source=reel-foundry-test,target=/data reel-foundry-test
+          docker exec reel-foundry-test python /studio/local/linux-smoke.py generate
+          docker restart reel-foundry-test
+          docker exec reel-foundry-test python /studio/local/linux-smoke.py reopen
+      - name: Studio logs
+        if: failure()
+        run: docker logs reel-foundry-test

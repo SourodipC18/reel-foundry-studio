@@ -10,4 +10,14 @@ COPY worker/ worker/
 ENV HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 USER nobody
 RUN PYTHONPATH=worker python -c "from discovery import AudioEvents; from framing import face_detector; assert AudioEvents().interpreter is not None and not face_detector().empty()"
-CMD ["python","-u","worker/run.py"]
+FROM engine AS standalone
+USER root
+COPY local/ /studio/local/
+RUN install -d -o nobody -g nogroup /data
+USER nobody
+ENV FOUNDRY_WHISPER_MODEL=/models/foundry-small FOUNDRY_YAMNET_MODEL=/models/yamnet.tflite
+VOLUME /data
+CMD ["python", "-u", "local/studio.py", "--data", "/data", "--no-browser"]
+
+FROM engine AS hosted
+CMD ["python", "-u", "worker/run.py"]
