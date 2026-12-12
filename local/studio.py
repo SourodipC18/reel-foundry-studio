@@ -387,14 +387,17 @@ class Handler(BaseHTTPRequestHandler):
         remaining = end - start + 1
         self.send_header("Content-Length", str(remaining))
         self.end_headers()
-        with file.open("rb") as handle:
-            handle.seek(start)
-            while remaining:
-                block = handle.read(min(remaining, 1024 * 1024))
-                if not block:
-                    break
-                self.wfile.write(block)
-                remaining -= len(block)
+        try:
+            with file.open("rb") as handle:
+                handle.seek(start)
+                while remaining:
+                    block = handle.read(min(remaining, 1024 * 1024))
+                    if not block:
+                        break
+                    self.wfile.write(block)
+                    remaining -= len(block)
+        except (BrokenPipeError, ConnectionResetError):
+            return  # Browsers close old range requests when seeking.
 
     def do_POST(self):
         if not self.trusted() or self.headers.get("X-Reel-Foundry") != "local":

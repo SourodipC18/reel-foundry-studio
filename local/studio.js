@@ -163,11 +163,14 @@ async function openEditor(panel, job, position) {
         }
         return line.split(/[-–]/).map((value) => Math.round(Number(value) * 1000));
       });
-      const words = Object.fromEntries([...inputs].filter(([, [field, original]]) => field.value !== original)
-                                                  .map(([index, [field]]) => [index, field.value]));
+      const words = new Map(current);
+      for (const [index, [field, original]] of inputs) {
+        if (field.value === original) words.delete(index);
+        else words.set(index, field.value);
+      }
       const request = await fetch(endpoint, {method: "POST",
         headers: {...localHeader, "Content-Type": "application/json"},
-        body: JSON.stringify({sections, words, frame: fields.frame.value, style: fields.style.value,
+        body: JSON.stringify({sections, words: Object.fromEntries(words), frame: fields.frame.value, style: fields.style.value,
           volume: Number(fields.volume.value) / 100, caption_y: Number(fields.caption_y.value),
           caption_auto: fields.caption_auto.checked})});
       const result = await request.json();
